@@ -1,0 +1,56 @@
+﻿sitsike-oss 2.2.2 开源版 · Windows x64
+
+首次使用
+
+本客户端供自建服务使用。服务地址和更新公钥由构建者提供。
+从未经配置的源码直接编译时，无法登录公共服务或获取软件更新。
+请向服务管理员确认地址与安装包来源。不要在未经确认的安装包中输入账号或密码。
+
+登录后，可以在连接概览中查看账号状态、可用流量和到期时间。
+账号未开通、已到期或流量用尽时，请联系自建服务管理员。
+
+选择接入方式
+
+• 本地代理仅为指定应用提供本机代理端口，需在应用中单独配置。
+• 系统代理会更改当前 Windows 用户的系统代理设置。已有其他代理运行时，请先使用本地代理测试。
+• 虚拟网卡模式会更改系统路由，仅在理解其影响并获得相应权限时使用。
+• 在分流设置中选择哪些流量应经过代理。不同方式的实际覆盖范围取决于应用和系统设置。
+
+关闭主窗口后，程序会留在托盘。需要退出时，请右键托盘图标并选择“退出”。
+如连接失败，请先检查账号状态、系统时间、服务证书和网络是否允许所需的 TCP 或 UDP 连接。
+分享诊断信息前，请移除个人账号、会话令牌、节点凭据和私有服务器信息。
+
+第三方组件
+
+安装包包含未经修改的 Xray-core v26.11.9，遵循 Mozilla Public License 2.0。
+许可证见 LICENSE-Xray.txt。对应版本源代码见下列地址。
+https://github.com/XTLS/Xray-core/tree/v26.11.9
+https://codeload.github.com/XTLS/Xray-core/zip/refs/tags/v26.11.9
+
+可选虚拟网卡功能使用 sing-box v1.14.9，许可证与对应源码信息见
+LICENSE-sing-box.txt 和 SOURCE-sing-box.txt。
+本地分流数据的来源、截取范围和许可见 LICENSE-Rules.txt。
+
+sitsike 原创代码许可
+
+MIT License
+
+Copyright (c) 2026 LIMUSHENG0
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

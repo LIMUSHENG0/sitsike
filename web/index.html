@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'">
+  <title>sitsike · 管理控制台</title>
+  <link rel="stylesheet" href="./admin.css">
+  <script src="./admin.js" defer></script>
+</head>
+<body>
+  <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="cloud" viewBox="0 0 1024 1024"><defs><linearGradient id="g" x1="0%" x2="20%" y1="0%" y2="90%"><stop stop-color="#40a7ff"/><stop offset="1" stop-color="#5e49f9"/></linearGradient></defs><rect width="1024" height="1024" rx="260" fill="url(#g)"/><path fill="white" d="M704 225 L502 225 C376 225 302 288 279 372 C253 465 295 532 381 564 L461 594 L554 487 L436 445 C387 428 402 356 471 356 L598 356 Z"/><path fill="#b9f9ff" d="M310 799 L522 799 C650 799 729 735 751 649 C777 556 729 488 645 458 L566 430 L475 536 L589 576 C649 598 615 668 555 668 L414 668 Z"/><circle cx="772" cy="283" r="69" fill="#6ef3ec"/></symbol>
+    <symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></symbol>
+    <symbol id="chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="lock" viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="11" rx="3"/><path d="M7 10V7a5 5 0 1 1 10 0v3m-5 5v2"/></symbol>
+    <symbol id="exit" viewBox="0 0 24 24"><path d="M11 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h6m5-13 5 5-5 5m-7-5h12"/></symbol>
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-6-6 6 6-6 6"/></symbol>
+    <symbol id="icon-refresh" viewBox="0 0 24 24"><path d="M20 10a8.1 8.1 0 0 0-14-4L3 9m0-6v6h6m-5 5a8.1 8.1 0 0 0 14 4l3-3m0 6v-6h-6"/></symbol>
+    <symbol id="people" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.6"/><path d="M2 20v-1a6 5 0 0 1 6-5h2a6 5 0 0 1 6 5v1m0-16a4 4 0 0 1 0 8m2 2c2.4.7 4 2.3 4 5v1"/></symbol>
+    <symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></symbol>
+    <symbol id="live" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M7.8 7.8a6 6 0 0 0 0 8.4m8.4 0a6 6 0 0 0 0-8.4M5 5a10 10 0 0 0 0 14m14 0a10 10 0 0 0 0-14"/></symbol>
+    <symbol id="transfer" viewBox="0 0 24 24"><path d="M7 20V4M3 8l4-4 4 4m6-4v16m-4-4 4 4 4-4"/></symbol>
+    <symbol id="icon-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/></symbol>
+    <symbol id="x" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+    <symbol id="eye" viewBox="0 0 24 24"><path d="M2 12c4-9 16-9 20 0-4 9-16 9-20 0Z"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="eye-off" viewBox="0 0 24 24"><path d="M3 3l18 18M9 6c5-1.5 10 1 13 6a17 17 0 0 1-3 4m-4 2c-5 1.5-10-1-13-6a17 17 0 0 1 3-4m5 2a3 3 0 0 0 4 4"/></symbol>
+  </svg>
+  <header>
+    <div class="wrap topbar">
+      <div class="brand"><svg aria-hidden="true"><use href="#cloud"/></svg>sitsike<span>管理控制台</span></div>
+      <nav aria-label="管理菜单">
+        <a class="download" href="/yunqiao/download/sitsike-Setup.exe?v=2.2.2" download="sitsike-Setup.exe">
+          <svg class="ico" aria-hidden="true"><use href="#download"/></svg><span>下载 <span>Windows </span>2.2.2</span>
+        </a>
+        <details id="account" hidden>
+          <summary aria-label="管理员菜单"><span id="avatar" class="avatar"></span><bdi id="adminName"></bdi><svg class="ico" aria-hidden="true"><use href="#chevron"/></svg></summary>
+          <div class="menu">
+            <button id="changePassword"><svg class="ico" aria-hidden="true"><use href="#lock"/></svg>修改密码</button>
+            <button id="logout"><svg class="ico" aria-hidden="true"><use href="#exit"/></svg>退出登录</button>
+          </div>
+        </details>
+      </nav>
+    </div>
+  </header>
+  <main>
+    <section id="loading" class="center" role="status"><span class="spinner"></span>正在读取账户信息…</section>
+    <noscript>请启用 JavaScript 后访问 sitsike 管理控制台。</noscript>
+    <section id="login" class="center" hidden>
+      <div class="login-card">
+        <div class="art" aria-hidden="true">
+          <div class="art-name"><svg><use href="#cloud"/></svg><strong>sitsike</strong></div>
+          <svg class="landscape" viewBox="0 0 460 460" preserveAspectRatio="xMidYMax slice">
+            <defs>
+              <linearGradient id="water" x2="0" y2="1"><stop stop-color="#c7e6ff"/><stop offset="1" stop-color="#e8f1ff"/></linearGradient>
+              <linearGradient id="stone" x2="0" y2="1"><stop stop-color="#4164d9"/><stop offset="1" stop-color="#2444b6"/></linearGradient>
+            </defs>
+            <circle cx="298" cy="150" r="48" fill="#fff6d8"/>
+            <g fill="none" stroke="#608ac9" stroke-linecap="round" stroke-width="2.5"><path d="M101 150q7-5 14 2 3-9 13-8M142 124q6-4 11 2 4-7 11-6M163 155q5-4 10 1 2-6 8-6"/></g>
+            <path d="M0 178Q79 138 166 206T326 217T460 156V360H0" fill="#bdd9fb"/>
+            <path d="M0 210Q70 192 156 261Q210 304 296 240T460 204V363H0" fill="#8cbaf7"/>
+            <path d="M0 247Q80 250 136 303T312 281T460 251V365H0" fill="#6598e6"/>
+            <path d="M0 327H460V460H0" fill="url(#water)"/>
+            <path d="M0 344H58A172 111 0 0 1 402 344H460V302Q230 150 0 302Z" fill="#eaf5ff"/>
+            <path d="M0 348H69A161 100 0 0 1 391 348H460V307Q230 155 0 307Z" fill="url(#stone)"/>
+            <path d="M-8 292Q230 126 468 292" fill="none" stroke="#4164d9" stroke-width="4"/>
+            <path d="M32 267v21m50-45v18m50-34v18m50-31v18m48-22v18m48-14v18m50-5v18m50-2v18m50 6v21" fill="none" stroke="#4164d9" stroke-width="3"/>
+            <path d="M0 350H69Q81 419 229 433Q378 419 391 350H460V377Q230 498 0 377Z" fill="#9ab6f7" opacity=".6"/>
+            <g fill="none" stroke="#fff" stroke-linecap="round" stroke-width="3" opacity=".78"><path d="M176 346h56m42 10h35M49 366h56m-19 17h81m120 1h41m23-15h92M174 404h41m-97 20h40m137-8h93M13 404h31m185 33h51"/></g>
+          </svg>
+        </div>
+        <form id="loginForm" class="credentials" method="post">
+          <h1>管理员登录</h1>
+          <p>登录 sitsike，管理用户与流量配额。</p>
+          <label for="username">用户名</label>
+          <input id="username" name="username" autocomplete="username" required placeholder="请输入管理员用户名">
+          <label for="password">密码</label>
+          <div class="password-wrap">
+            <input type="password" id="password" name="password" required autocomplete="current-password" placeholder="请输入登录密码">
+            <button type="button" id="showPassword" class="icon-button" aria-label="显示密码" aria-pressed="false"><svg class="ico" aria-hidden="true"><use href="#eye"/></svg></button>
+          </div>
+          <p id="loginError" class="feedback" role="alert" hidden></p>
+          <button class="button primary login-btn" id="loginButton">登录<svg class="ico" aria-hidden="true"><use href="#arrow"/></svg></button>
+        </form>
+      </div>
+    </section>
+    <section id="dashboard" class="wrap" hidden>
+      <div class="page-title">
+        <div><h1>用户管理</h1><p id="updated"></p></div>
+        <button class="button" id="refresh"><svg class="ico" aria-hidden="true"><use href="#icon-refresh"/></svg>刷新</button>
+      </div>
+      <div id="notice" class="feedback" role="alert" hidden></div>
+      <section class="metrics" aria-label="用户概览">
+        <div><span class="tile blue"><svg class="ico" aria-hidden="true"><use href="#people"/></svg></span><div>用户总数<strong id="total">0</strong></div></div>
+        <div><span class="tile gold"><svg class="ico" aria-hidden="true"><use href="#clock"/></svg></span><div>待审核<strong id="pending">0</strong></div></div>
+        <div><span class="tile teal"><svg class="ico" aria-hidden="true"><use href="#live"/></svg></span><div>当前在线<strong id="online">0</strong></div></div>
+        <div><span class="tile violet"><svg class="ico" aria-hidden="true"><use href="#transfer"/></svg></span><div>已用总流量<strong id="traffic">0 B</strong></div></div>
+      </section>
+      <section class="panel" aria-label="用户列表">
+        <div class="toolbar">
+          <div id="filters" role="group" aria-label="按用户状态筛选"></div>
+          <label class="search"><svg class="ico" aria-hidden="true"><use href="#icon-search"/></svg><input id="search" type="search" placeholder="搜索用户名或 ID" aria-label="搜索用户名或 ID" autocomplete="off"></label>
+        </div>
+        <table aria-label="用户与配额">
+          <thead><tr><th>用户名</th><th>状态</th><th>已用流量 / 配额</th><th>到期时间</th><th>最近在线</th><th>操作</th></tr></thead>
+          <tbody id="rows"></tbody>
+        </table>
+        <div class="empty" id="empty" hidden>
+          <svg class="ico" aria-hidden="true"><use href="#people"/></svg>
+          <strong id="emptyTitle"></strong><p id="emptyMessage"></p>
+          <button class="button" id="clearFilters">清除筛选</button>
+        </div>
+        <div class="pager" id="pager"><span id="resultCount" role="status"></span>
+          <div><button class="icon-button" id="prev" aria-label="上一页"><svg class="ico" aria-hidden="true"><use href="#chevron"/></svg></button>
+          <span id="page"></span><button class="icon-button" id="next" aria-label="下一页"><svg class="ico" aria-hidden="true"><use href="#chevron"/></svg></button></div>
+        </div>
+      </section>
+      <footer>时间均为北京时间（UTC+8）<span>1 GB = 1,000,000,000 字节</span></footer>
+    </section>
+  </main>
+  <dialog id="edit" aria-labelledby="editTitle">
+    <form id="editForm" method="post">
+      <div class="dialog-top"><h2 id="editTitle">修改用户</h2><button class="icon-button" type="button" data-close aria-label="关闭"><svg class="ico" aria-hidden="true"><use href="#x"/></svg></button></div>
+      <p class="subject" id="editUser"></p>
+      <label class="switch-label">允许连接<input id="enabled" type="checkbox" role="switch"><span class="switch"></span></label>
+      <label for="quota">流量配额（GB）</label>
+      <input type="text" id="quota" required inputmode="decimal" aria-describedby="quotaHint" autocomplete="off">
+      <p class="hint" id="quotaHint"></p>
+      <label for="expiry">到期时间（北京时间）</label>
+      <input id="expiry" type="datetime-local" step="1" min="1970-01-01T08:00:01" max="9999-12-31T23:59:59">
+      <div class="date-actions"><button type="button" data-days="30">延长 30 天</button><button type="button" data-days="90">延长 90 天</button><button type="button" data-days="0">永不到期</button></div>
+      <p class="hint" id="expiryHint"></p>
+      <label class="check"><input type="checkbox" id="resetUsage">重置已用流量</label>
+      <p class="feedback" id="editError" role="alert" hidden></p>
+      <div class="actions"><button type="button" class="button" data-close>取消</button><button id="save" class="button primary">保存修改</button></div>
+    </form>
+  </dialog>
+  <dialog id="confirmDialog" aria-labelledby="confirmTitle">
+    <form id="confirmForm" method="post">
+      <h2 id="confirmTitle"></h2>
+      <p id="confirmMessage"></p>
+      <p class="feedback" id="confirmError" role="alert" hidden></p>
+      <div class="actions"><button type="button" class="button" data-close autofocus>取消</button><button id="confirm" class="button danger"></button></div>
+    </form>
+  </dialog>
+  <dialog id="passwordDialog" aria-labelledby="passwordTitle">
+    <form id="passwordForm" method="post">
+      <div class="dialog-top"><h2 id="passwordTitle">修改管理员密码</h2><button class="icon-button" type="button" data-close aria-label="关闭"><svg class="ico" aria-hidden="true"><use href="#x"/></svg></button></div>
+      <p>密码长度为 10 至 128 个字符。修改成功后需要重新登录。</p>
+      <input type="text" hidden id="passwordUser" autocomplete="username">
+      <label for="current">当前密码</label><input id="current" type="password" autocomplete="current-password" required>
+      <label for="newPassword">新密码</label><input id="newPassword" type="password" autocomplete="new-password" required>
+      <label for="repeat">确认新密码</label><input id="repeat" type="password" autocomplete="new-password" required>
+      <p class="feedback" id="passwordError" role="alert" hidden></p>
+      <div class="actions"><button type="button" class="button" data-close>取消</button><button class="button primary">确认修改</button></div>
+    </form>
+  </dialog>
+  <div class="toast" role="status" id="toast" hidden></div>
+</body>
+</html>

@@ -1,0 +1,18 @@
+// Copy to src/Deployment.local.cs before building your own distribution.
+// Only public endpoint information belongs here. Never embed passwords or keys.
+namespace PcLink
+{
+    internal static partial class Deployment
+    {
+        static partial void Configure(ref string host, ref string server, ref string exit,
+                                      ref int httpsPort, ref int udpPort, ref string name)
+        {
+            host = "vpn.example.invalid";
+            server = "192.0.2.1";
+            exit = ""; // Empty means the server address is also the outbound IPv4.
+            httpsPort = 2087;
+            udpPort = 54501;
+            name = "自建线路";
+        }
+    }
+}

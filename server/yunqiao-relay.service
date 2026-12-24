@@ -1,0 +1,23 @@
+[Unit]
+Description=Yunqiao yunqiao-relay
+After=network-online.target
+After=yunqiao.service
+BindsTo=yunqiao.service
+PartOf=yunqiao.service
+[Service]
+User=yqrelay
+Group=yqrelay
+SupplementaryGroups=yqtls
+WorkingDirectory=/opt/yunqiao
+ExecStart=/usr/local/bin/hysteria server -c /etc/yunqiao/relay.json --disable-update-check
+NoNewPrivileges=true
+ProtectHome=true
+PrivateTmp=true
+ProtectSystem=strict
+PrivateDevices=true
+UMask=0077
+LimitNOFILE=32768
+Restart=on-failure
+RestartSec=3
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily Yunqiao TLS renewal check
+
+[Timer]
+OnCalendar=*-*-* 04:15:00
+RandomizedDelaySec=15m
+Persistent=true
+Unit=yunqiao-cert.service
+
+[Install]
+WantedBy=timers.target

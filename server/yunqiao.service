@@ -1,0 +1,22 @@
+[Unit]
+Description=Yunqiao yunqiao
+After=network-online.target
+Wants=yunqiao-relay.service
+[Service]
+User=yunqiao
+Group=yunqiao
+SupplementaryGroups=yqtls
+WorkingDirectory=/opt/yunqiao
+ExecStart=/opt/yunqiao/venv/bin/python -B /opt/yunqiao/server/main.py
+NoNewPrivileges=true
+ProtectHome=true
+PrivateTmp=true
+ProtectSystem=strict
+PrivateDevices=true
+UMask=0077
+LimitNOFILE=32768
+Restart=on-failure
+RestartSec=3
+ReadWritePaths=/var/lib/yunqiao
+[Install]
+WantedBy=multi-user.target

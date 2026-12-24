@@ -1,0 +1,16 @@
+[Unit]
+Description=Validate and sync renewed certificates for Yunqiao
+
+[Service]
+Type=oneshot
+User=root
+ExecStart=/usr/bin/python3 -I -B /opt/yunqiao/server/sync_cert.py
+TimeoutStartSec=180s
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectHome=read-only
+ProtectSystem=strict
+ReadWritePaths=/etc/yunqiao
+RestrictAddressFamilies=AF_UNIX
