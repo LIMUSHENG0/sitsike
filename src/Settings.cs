@@ -14,75 +14,126 @@ namespace PcLink{
     return draft;
   }
   void Rebuild(Grid panel,int n){
-   panel.Children.Clear();if(n==1)AccessPage(panel);else RulePage(panel);
+   panel.Children.Clear();
+   if(n==1)AccessPage(panel);else RulePage(panel);
+   if(panel.Children.Count!=0)AnimatePage((FrameworkElement)panel.Children[0]);
   }
-  Button Option(string title,string caption,string symbol,bool selected,double w){
-   var icon=Icon(symbol,18,selected?Blue:Gray);
-   var tag=Icon(selected?"\uE73E":"\uECCA",15,selected?Teal:Dim);
-   var header=Split(Row(icon,Sp(T(title,15,selected?Ink:Gray,true),10)),tag);header.Width=w;
-   var v=Col(header,Sp(T(caption,12,Gray),0,9));v.Width=w;
-   var b=Btn(v,88,selected?Select:Surface,Ink,14,title);
+  Button Option(string title,string caption,string symbol,bool selected,string tone){
+   var icon=IconTile(symbol,selected?White:tone,selected?tone:tone==Blue?Select:"#F1EDFF",34);
+   var tag=Icon(selected?"\uE73E":"\uECCA",15,selected?tone:"#A2AFCA");
+   var header=Split(Row(icon,Sp(T(title,15,selected?tone:Ink,true),10)),tag);
+   var v=Col(header,Sp(T(caption,12,Gray),1,10));v.Width=185;
+   var b=Btn(v,101,selected?(tone==Blue?"#E2ECFF":"#EDE8FF"):Surface,Ink,16,title);
    b.IsEnabled=!api.Connected;
+   AutomationProperties.SetItemStatus(b,selected?"已选":"未选");
    return b;
   }
   Grid Choices(Grid parent,bool access){
    var p=Draft();var grid=new Grid();var choices=access?channels:modes;
-   var notes=access?new[]{"使用 Windows 代理设置","仅为指定应用提供端口","接管更多 TCP / UDP 流量"}:new[]{"接入的外网流量都走代理","国内直连，其他走代理","自己指定直连和代理名单"};
-   var glyphs=access?new[]{"\uE968","\uE774","\uE839"}:new[]{"\uE774","\uE945","\uE90F"};
+   var notes=access?new[]{"遵循 Windows 设置的应用","手动配置代理端口的应用","通过网卡接管 TCP 和 UDP"}:new[]{"接入的外网流量都走代理","国内直连，其他走代理","自行设置代理和直连名单"};
+   var glyphs=access?new[]{"\uE968","\uE774","\uE839"}:new[]{"\uE774","\uE8B1","\uE90F"};
    for(int i=0;i<3;i++){
     int j=i;grid.ColumnDefinitions.Add(new ColumnDefinition());
-    var b=Option((access?channelnames:modenames)[i],notes[i],glyphs[i],choices[i]==(access?p.Access:p.Mode),180);
-    b.Margin=M(i==0?0:5,0,i==2?0:5);Grid.SetColumn(b,i);grid.Children.Add(b);
-    b.Click+=delegate{if(access)p.Access=choices[j];else p.Mode=choices[j];Rebuild(parent,access?1:2);};
+    var b=Option((access?channelnames:modenames)[i],notes[i],glyphs[i],choices[i]==(access?p.Access:p.Mode),access?Blue:Violet);
+    b.Margin=M(i==0?0:6,0,i==2?0:6);Grid.SetColumn(b,i);grid.Children.Add(b);
+    b.Click+=delegate{
+      if(access)p.Access=choices[j];
+      else{
+       p.Mode=choices[j];
+       chooseScope=p.Mode=="global" && p.Access=="local";
+      }
+      Rebuild(parent,access?1:2);
+    };
    }
    return grid;
   }
   Button Switcher(bool current,Action<bool> set,string title){
-   var k=Dot("#FFFFFF",16);k.HorizontalAlignment=current?HorizontalAlignment.Right:HorizontalAlignment.Left;
-   var rail=Box(k,current?"#397BFA":"#394961",13,4,null);rail.Width=43;rail.Height=24;
-   var sw=Btn(rail,32,"Transparent",Ink,11,title);sw.Padding=new Thickness(2);
+   var move=new TranslateTransform(current?19:0,0);
+   var k=Dot(White,16);k.HorizontalAlignment=HorizontalAlignment.Left;k.RenderTransform=move;
+   var rail=Box(k,current?Blue:"#ACBBD1",13,4,null);rail.Width=43;rail.Height=24;
+   var sw=Btn(rail,33,"Transparent",Ink,11,title);sw.Padding=new Thickness(2);
    AutomationProperties.SetItemStatus(sw,current?"开启":"关闭");
    sw.Click+=delegate{
-     try{set(!current);current=!current;k.HorizontalAlignment=current?HorizontalAlignment.Right:HorizontalAlignment.Left;
-         rail.Background=B(current?"#397BFA":"#394961");AutomationProperties.SetItemStatus(sw,current?"开启":"关闭");}
-     catch(Exception ex){Notify(ex.Message,true);}
+    try{
+     set(!current);current=!current;
+     double pos=current?19:0;
+     if(Motion&&!preview)move.BeginAnimation(TranslateTransform.XProperty,Ease(pos,190));
+     else move.X=pos;
+     rail.Background=B(current?Blue:"#ACBBD1");
+     AutomationProperties.SetItemStatus(sw,current?"开启":"关闭");
+    }catch(Exception ex){Notify(ex.Message,true);}
    };
    return sw;
   }
-  Grid Item(string name,string hint,FrameworkElement ctrl){
-    var g=Split(Col(T(name,14,Ink,true),Sp(T(hint,12,Gray),0,5)),ctrl,false,12);g.VerticalAlignment=VerticalAlignment.Center;return g;
+  static Grid Item(string name,string hint,FrameworkElement ctrl,string glyph=null){
+   var text=Col(T(name,14,Ink,true),Sp(T(hint,12,Gray),0,4));
+   var g=Split(text,ctrl,false,15);g.VerticalAlignment=VerticalAlignment.Center;
+   if(glyph==null)return g;
+   var withIcon=new Grid();
+   var tile=IconTile(glyph,Blue,Pale,37);tile.HorizontalAlignment=HorizontalAlignment.Left;tile.VerticalAlignment=VerticalAlignment.Center;
+   withIcon.Children.Add(tile);withIcon.Children.Add(Sp(g,51));return withIcon;
   }
   void SaveBar(Grid container,Action update){
    bool active=api.Connected;
-   var save=Btn("保存设置",40,"#396FF6");save.Width=116;save.IsEnabled=!active;
+   var save=Primary("保存设置",42);save.Width=126;save.IsEnabled=!active&&!chooseScope;
    save.Click+=delegate{
     try{
-     update();api.Apply(Draft());draft=null;api.NeedsRepair=false;Render();Notify("设置已保存，下次连接时生效。");
+     if(chooseScope)throw new InvalidOperationException("请先选择全局代理的接入范围。");
+     update();var choice=Draft();api.Apply(choice);
+     draft=null;portDraft=null;api.NeedsRepair=false;Render();
+     Notify(Channel(choice)+" · "+Mode(choice)+" 已保存，下次连接生效。");
     }catch(Exception ex){Notify(ex.Message,true);}
    };
-   var note=T(active?"连接期间仅可查看，断开后可修改。":"保存后将在下次连接时生效。",13,Gray);
-   var g=Split(note,save);g.VerticalAlignment=VerticalAlignment.Bottom;container.Children.Add(g);
+   var note=T(active?"请断开后再修改":chooseScope?"请先选择接入范围":Channel(Draft())+"   /   "+Mode(Draft())+"   ·   下次连接生效",13,chooseScope?Warn:Gray);
+   var g=Split(Row(Icon(active?"\uE72E":"\uE946",15,Dim),Sp(note,8)),save);
+   g.VerticalAlignment=VerticalAlignment.Bottom;container.Children.Add(g);
   }
   void AccessPage(Grid panel){
    var p=Draft();var col=Col(Choices(panel,true));panel.Children.Add(col);
    bool active=api.Connected;
-   string detail=p.Access=="local"?"保留当前系统代理。连接后，在概览页复制 HTTP 或 SOCKS5 地址，填入指定应用。":
-        p.Access=="system"?"仅接管遵循系统代理的应用。检测到其他系统代理或 PAC 时会保留现有配置。":
-        "需要以管理员身份运行。开启前请确认没有其他代理或 VPN。TUN 通过虚拟网卡接管 TCP 和 UDP。";
-   var d=T(detail,13,"#BFD9FF");d.LineHeight=23;
-   var noticePanel=Box(d,"#142A4D",13,16,"#274571");noticePanel.MinHeight=72;col.Children.Add(Sp(noticePanel,0,16,0,16));
-   var port=new TextBox{Text=p.LocalPort.ToString(),MaxLength=5,IsEnabled=!active};
-   port.TextChanged+=delegate{int value;if(Int32.TryParse(port.Text.Trim(),out value))p.LocalPort=value;};
+   bool needsAdmin=p.Access=="tun"&&!Tun.IsAdministrator;
+   string detail=p.Access=="local"?"连接后在概览复制端口，填到指定应用。系统代理保持不变。":
+        p.Access=="system"?"已有系统代理或 PAC 时会保留原设置。需要全机接管可选 TUN。":
+        needsAdmin?"请从托盘退出，以管理员身份重新启动，再连接虚拟网卡。":
+        "启用虚拟网卡会改变系统路由，连接前请关闭其他代理或 VPN。";
+   var d=T(detail,13,needsAdmin?Warn:Gray);
+   var noticePanel=Box(Row(Icon(needsAdmin?"\uE7BA":"\uE946",16,needsAdmin?Warn:Blue),Sp(d,11)),needsAdmin?"#FFF2E3":"#E9F0FF",13,16,null);
+   col.Children.Add(Sp(noticePanel,0,16,0,16));
+   var port=new TextBox{Text=portDraft??p.LocalPort.ToString(),MaxLength=5,IsEnabled=!active};
+   port.TextChanged+=delegate{portDraft=port.Text;};
    var field=Input(port,"本地 HTTP 端口",38);field.Width=108;
    var lan=Switcher(p.BypassLan,v=>p.BypassLan=v,"局域网直连");lan.IsEnabled=!active;
-   var tcp=Switcher(p.TcpOnly,v=>p.TcpOnly=v,"仅用 TCP 备用线路");tcp.IsEnabled=!active;
-   var card=Box(Col(Item("仅用 TCP 备用线路","默认先试 UDP，失败后自动转 TCP。网络限制 UDP 时可直接开启。",tcp),Sp(Rule(),0,13,0,13),
-     Item("HTTP 端口","填写 0 自动分配，或指定 1024 至 65535 之间的可用端口。",field),Sp(Rule(),0,13,0,13),
-     Item("局域网直连","优先直连私有地址。系统中已有的代理例外将保留。",lan)),Surface,15,19);
+   bool limited=Limited(api.Me);
+   var tcp=Switcher(limited||p.TcpOnly,v=>p.TcpOnly=v,"仅用 TCP 线路");tcp.IsEnabled=!active&&!limited;
+   var card=Box(Col(
+    Item("仅用 TCP 线路",limited?"当前账号已限速，由服务器指定使用 TCP。":"默认优先使用 UDP，验证失败后自动切换。",tcp,"\uE968"),
+    Sp(Rule(),51,16,0,16),
+    Item("本地 HTTP 端口","填 0 自动分配，或指定 1024 至 65535 的可用端口。",field,"\uE774"),
+    Sp(Rule(),51,16,0,16),
+    Item("局域网直连","全局模式仅应用此选择，断开后恢复原代理例外。",lan,"\uE839")),Surface,17,21);
    col.Children.Add(card);
-   var sub=T("SOCKS5 端口自动分配。两个端口只监听本机回环地址。",13,Gray);col.Children.Add(Sp(sub,2,16));
-   if(p.Access=="tun"&&!Tun.IsAdministrator)col.Children.Add(Sp(T("当前为普通权限。请先从托盘退出，再以管理员身份启动。",13,Warn),2,10));
+   col.Children.Add(Sp(T("HTTP 和 SOCKS5 仅监听本机。SOCKS5 端口自动分配。",12,Dim),2,16));
    SaveBar(panel,delegate{int n;if(!Int32.TryParse(port.Text.Trim(),out n))throw new Exception("请输入有效端口。");p.LocalPort=n;});
+  }
+  Button ScopeOption(Grid parent,string access,string label){
+   var p=Draft();bool current=!chooseScope&&p.Access==access;
+   var item=Btn(Row(Icon(current?"\uE73E":"\uECCA",14,current?White:Blue),Sp(T(label,13,current?White:Blue,true),8)),36,current?Blue:Select,Blue,10,label);
+   item.IsEnabled=!api.Connected;
+   item.Click+=delegate{p.Access=access;chooseScope=false;Rebuild(parent,2);};
+   return item;
+  }
+  Grid FlowItem(string source,string dest,bool viaProxy){
+   var color=viaProxy?Blue:Teal;
+   var line=new Border{Height=1,Background=B(viaProxy?"#C4D9FF":"#B5E6DB")};
+   var wire=new Grid();wire.Children.Add(line);
+   var particle=Dot(color,5);particle.HorizontalAlignment=HorizontalAlignment.Left;
+   wire.Children.Add(particle);
+   var pos=new TranslateTransform(34,0);particle.RenderTransform=pos;
+   Loop(particle,pos,TranslateTransform.XProperty,2,90,2.5);
+   wire.Width=96;
+   var head=Row(Dot(color,7),Sp(T(source,13,Ink),10));
+   var tail=Row(wire,Icon("\uE76C",11,color),Sp(Chip(dest,color,viaProxy?Select:Mint),14));
+   return Split(head,tail);
   }
   void RulePage(Grid panel){
    var p=Draft();var col=Col(Choices(panel,false));panel.Children.Add(col);
@@ -91,31 +142,42 @@ namespace PcLink{
     var direct=ListInput(p.Direct,"直连名单");var proxy=ListInput(p.Proxy,"代理名单");
     direct.IsReadOnly=proxy.IsReadOnly=active;
     direct.TextChanged+=delegate{p.Direct=direct.Text;};proxy.TextChanged+=delegate{p.Proxy=proxy.Text;};
-    var a=Col(Sp(T("直连名单",14,Teal,true),0,0,0,7),Input(direct,"直连名单",107));
-    var b=Col(Sp(T("代理名单",14,Blue,true),0,0,0,7),Input(proxy,"代理名单",107));
-    col.Children.Add(Sp(Split(a,b,true,14),0,15));
-    col.Children.Add(Sp(T("每行一条，可填域名、IP 或 CIDR。域名包含子域名，例如 example.com、10.1.0.0/16。",12,Gray),0,7,0,12));
+    var a=Col(Sp(T("直连名单",14,Teal,true),0,0,0,7),Input(direct,"直连名单",104));
+    var b=Col(Sp(T("代理名单",14,Blue,true),0,0,0,7),Input(proxy,"代理名单",104));
+    col.Children.Add(Sp(Split(a,b,true,14),0,16));
+    col.Children.Add(Sp(T("每行一个域名、IP 或 CIDR，包含子域名。示例   example.com   /   10.1.0.0/16",12,Gray),0,7,0,7));
     var sw=Switcher(p.DefaultProxy,v=>p.DefaultProxy=v,"未命中时走代理");sw.IsEnabled=!active;
-    col.Children.Add(Split(T("未命中名单的流量走代理，关闭后默认直连。",13,Gray),sw));
+    col.Children.Add(Split(T("未命中时走代理，关闭后默认直连",13,Gray),sw));
+   }else if(p.Mode=="smart"){
+    var routes=Col(Split(T("匹配顺序",15,Ink,true),Chip(Channel(p))),
+     Sp(FlowItem("局域网地址",p.BypassLan?"直连":"继续匹配",false),0,11),
+     Sp(FlowItem("命中中国大陆域名或 IP 规则","直连",false),0,10),
+     Sp(FlowItem("其他目标","代理",true),0,10));
+    var panelRoutes=Box(routes,Surface,17,20);panelRoutes.Height=196;
+    col.Children.Add(Sp(panelRoutes,0,16));
    }else{
-    string title=p.Mode=="smart"?"智能分流的匹配顺序":"全局代理的适用范围";
-    var items=p.Mode=="smart"?
-     new[]{p.BypassLan?"局域网目标优先直连。":"局域网直连已关闭。","命中内置中国大陆域名或目标 IP 规则时直连。","其余目标使用代理线路，未收录域名按代理处理。"}:
-     new[]{"仅处理已通过当前接入方式进入 sitsike 的流量。",p.BypassLan?"局域网例外优先，其他目标统一使用代理。":"所有接入目标统一交给代理。","系统代理不会自动接管忽略系统设置的应用。"};
-    var a=Col(Sp(T(title,16,Ink,true),0,0,0,7));
-    for(int i=0;i<items.Length;i++)a.Children.Add(Sp(Row(Box(T("  "+(i+1)+"  ",12,Blue,true),Select,9,3,null),Sp(T(items[i],13,Gray),12)),0,13));
-    col.Children.Add(Sp(Box(a,Surface,14,21),0,20,0,7));
+    var options=Row(ScopeOption(panel,"system","系统全局"),Sp(ScopeOption(panel,"local","仅本地端口"),8),
+      Sp(ScopeOption(panel,"tun","TUN 全局"),8));
+    string message=chooseScope?"当前仅提供本地端口。选择系统全局后，连接时会启用 Windows 代理。":
+     p.Access=="system"?"连接时使用系统代理，仅覆盖遵循 Windows 设置的应用。已有代理不会被覆盖。":
+     p.Access=="local"?"仅覆盖手动设置了本地端口的应用。Windows 系统代理保持不变。":
+     "虚拟网卡接管 TCP 和 UDP，需以管理员身份启动。";
+    var scope=Col(Split(T("接入范围",15,Ink,true),options),Sp(T(message,13,chooseScope?Warn:Gray),0,14),Sp(Rule(),0,15,0,13));
+    if(p.BypassLan)scope.Children.Add(FlowItem("局域网地址","直连",false));
+    scope.Children.Add(Sp(FlowItem(p.BypassLan?"其余接入流量":"全部接入流量","代理",true),0,9));
+    var scopeBox=Box(scope,Surface,17,18);scopeBox.Height=204;
+    col.Children.Add(Sp(scopeBox,0,16));
    }
-   col.Children.Add(Sp(Rule(),0,18,0,16));
-   var input=new TextBox{MaxLength=300};var test=Btn("检查匹配",40,"#223C65","#B9D7FF");test.Width=110;
-   var result=T("仅检查规则，不会发起网络请求。",12,Dim);
+   var input=new TextBox{MaxLength=300};var test=Btn("检查匹配",40,Select,Blue);test.Width=110;
+   var result=Short("仅预览匹配结果，不会发起网络请求。",12,Dim,669,false);
    Action probe=delegate{
     try{result.Text=p.Explain(input.Text.Trim());result.Foreground=B(Teal);}
     catch(Exception ex){result.Text=ex.Message;result.Foreground=B(Warn);}
+    result.ToolTip=result.Text;
    };
    test.Click+=delegate{probe();};input.KeyDown+=delegate(object o,KeyEventArgs e){if(e.Key==Key.Enter){e.Handled=true;probe();}};
-   col.Children.Add(Sp(T("规则预览   ·   输入域名或 IP",13,Gray),0,0,0,7));
-   col.Children.Add(Split(Input(input,"检查域名或 IP",40),test,false,10));col.Children.Add(Sp(result,0,7));
+   var previewBox=Col(T("规则预览   ·   输入域名或 IP",13,Gray,true),Sp(Split(Input(input,"检查域名或 IP",40),test,false,10),0,8),Sp(result,0,7));
+   col.Children.Add(Sp(Box(previewBox,Surface,16,15),0,16));
    SaveBar(panel,delegate{});
   }
   static TextBox ListInput(string value,string title){
@@ -135,18 +197,26 @@ namespace PcLink{
   }
   void SettingsPage(Grid panel){
    var boot=Switcher(!preview&&Startup,v=>{if(!preview)Startup=v;},"登录 Windows 时启动");
-   var close=Btn("退出程序",36,"#223554",Ink);close.Click+=delegate{Quit();};
-   var logout=Btn("退出登录",36,"#422B3B","#FFB6B9");logout.Click+=async delegate{await Act("logout");};
-   var instructions=Btn("打开说明",36,"#223554",Blue);
+   var close=Btn("退出程序",37,Select,Blue);close.Click+=delegate{Quit();};
+   var logout=Btn("退出登录",37,"#FFF0EF","#BA3843");logout.Click+=async delegate{await Act("logout");};
+   var instructions=Btn("使用说明",37,Select,Blue);
    instructions.Click+=delegate{try{Process.Start(new ProcessStartInfo(System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"使用说明.txt")){UseShellExecute=true});}catch{Notify("无法打开安装目录中的说明文件。",true);}};
-   var block=Col(Item("登录 Windows 时启动","登录后常驻托盘，默认不自动连接。",boot),Sp(Rule(),0,14,0,14),
-     Item("后台常驻","关闭或最小化窗口会收进托盘。双击托盘图标重新打开。",close));
-   var desc=Col(Item("当前账号",api.Me.username+"    ·    "+(api.Me.status=="active"?"已开通":Status(api.Me.status)),logout),
-    Sp(Rule(),0,14,0,14),Item("sitsike   "+LocalVersion+"  ·  开源版","Windows x64    ·    Hysteria 2    ·    UDP / TCP",instructions),
-    Sp(Rule(),0,14,0,14),UpdateRow());
-   var c=Col(Sp(T("启动与后台",14,Gray,true),0,0,0,10),Box(block,Surface,15,20),
-    Sp(T("账号与版本",14,Gray,true),0,19,0,10),Box(desc,Surface,15,20),
-    Sp(T("退出程序会先断开连接。仅当代理设置仍属于本程序时，才会还原原有设置。",12,Dim),2,14));
+   var share=Switcher(api.ShareTargets,delegate(bool enabled){
+    api.ShareTargets=enabled;
+    Notify(enabled?"已启用目标日志，下次连接生效。":"已关闭目标日志，下次连接生效。");
+   },"共享连接目标");
+   share.IsEnabled=!api.Connected;
+   var profile=Box(Split(
+    Row(IconTile("\uE77B",Blue,Select,47),Sp(Col(Short(api.Me.username,17,Ink,300),Sp(T(api.Me.status=="active"?"已开通":Status(api.Me.status),12,api.Me.status=="active"?Teal:Warn),0,4)),15)),logout),Surface,17,18);
+   var privateHint="目标域名和端口仅供最高管理员排障，保留 30 天，不含网址路径或正文。\n仅本次登录有效，退出后清除。"+(api.Connected?"请先断开再修改。":"下次连接生效。");
+   var block=Col(
+    Item("登录 Windows 时启动","自动常驻托盘，不自动连接。",boot,"\uE7E8"),Sp(Rule(),51,12,0,12),
+    Item("后台常驻","关闭或最小化后可双击托盘图标恢复。",close,"\uE7F4"),Sp(Rule(),51,12,0,12),
+    Item("共享连接目标",privateHint,share,"\uE72E"));
+   var desc=Col(Item("sitsike   "+LocalVersion+"  ·  开源版","Windows x64    /    Hysteria 2",instructions,"\uE946"),
+    Sp(Rule(),51,12,0,12),UpdateRow());
+   var c=Col(profile,Sp(Box(block,Surface,17,20),0,14),Sp(Box(desc,Surface,17,20),0,14),
+    Sp(T("退出时会先断开连接。如果系统代理已被其他应用接管，将保留其设置。",12,Dim),2,14));
    panel.Children.Add(c);
   }
  }

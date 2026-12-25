@@ -52,6 +52,8 @@ namespace PcLink
             string dir = AppDomain.CurrentDomain.BaseDirectory;
             var upstream = server.ToString() + (server.AddressFamily==AddressFamily.InterNetwork ? "/32" : "/128");
             var exceptions = new List<string> {upstream,"127.0.0.0/8","::1/128","169.254.0.0/16","fe80::/10","224.0.0.0/4","ff00::/8"};
+            if (Deployment.IsConfigured && remoteAddress != Deployment.ServerIPv4)
+                exceptions.Add(Deployment.ServerIPv4 + "/32");
             // Leave the adapter's own DNS IPs reachable inside the TUN. LAN bypass is
             // done with a routing rule below the DNS handler, not a broad OS exclusion.
             var rules = new List<object> {

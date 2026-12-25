@@ -22,14 +22,18 @@ namespace PcLink{
   readonly Grid content=new Grid{Margin=M(0,40)};
   readonly DispatcherTimer clock=new DispatcherTimer{Interval=TimeSpan.FromSeconds(1)};
   readonly Stopwatch watch=new Stopwatch();
-  readonly Border banner=Box(null,"#22375A",10,11,"#405C84");
+  readonly Border banner=Box(null,"#173266",12,12,"#365282");
   readonly TextBlock notice=T("",13);
   readonly TextBox username=new TextBox{MaxLength=32};
   readonly PasswordBox password=new PasswordBox{MaxLength=128},confirm=new PasswordBox{MaxLength=128};
   readonly CheckBox remember=new CheckBox{Content="记住登录状态",Foreground=B(Gray),FontSize=13,VerticalContentAlignment=VerticalAlignment.Center};
-  readonly TextBlock duration=Latin("00:00:00",16,Ink,true);
+  readonly TextBlock duration=Latin("00:00:00",15,White,true);
+  CheckBox agreement;
+  Grid termsOverlay;
   TextBlock usage,expires,percent,remaining,summary;
-  Border usedBar;
+  TextBlock locationLabel,speedDown,speedUp,statusLabel;
+  string portDraft;
+  bool chooseScope;
   Button submit,connectControl;
   Forms.NotifyIcon tray;
   Forms.ToolStripMenuItem trayPower;
@@ -46,7 +50,7 @@ namespace PcLink{
   internal Shell(Session session,bool design=false){
    api=session;preview=design;
    api.ConnectionStage=delegate(string s){
-    if(!exiting && page==0 && connectControl!=null)connectControl.Content=T(s,14,Ink,true);
+    if(!exiting && page==0 && statusLabel!=null)statusLabel.Text=s;
    };
    Title="sitsike OSS";WindowStartupLocation=WindowStartupLocation.CenterScreen;
    var work=SystemParameters.WorkArea;double scale=Math.Min(1,Math.Min((work.Width-14)/952,(work.Height-14)/660));
@@ -74,8 +78,10 @@ namespace PcLink{
    Loaded+=async delegate{
     if(tray!=null)return;
     MakeTray();clock.Start();
-    if(Environment.GetCommandLineArgs().Contains("--tray"))Park();
-    if(api.Remembered)await Act("resume");
+    bool termsNeeded=api.Remembered&&!api.TermsAccepted;
+    if(!termsNeeded&&Environment.GetCommandLineArgs().Contains("--tray"))Park();
+    if(termsNeeded){Reveal();OpenTerms();}
+    else if(api.Remembered)await Act("autoResume");
     else if(IsVisible)username.Focus();
     if(api.NeedsRepair)Notify("本地分流配置无法读取，已临时切换为本地代理。请检查设置。",true);
    };
@@ -137,40 +143,52 @@ namespace PcLink{
   }
   void Notify(string s,bool warning=false){
    if(!IsVisible&&!preview&&tray!=null){updateBalloon=false;if(warning)nextStartupNote=s;tray.ShowBalloonTip(3500,"sitsike OSS",s,warning?Forms.ToolTipIcon.Warning:Forms.ToolTipIcon.Info);return;}
-   notice.Text=s;notice.Foreground=B(warning?"#FFE0BF":Ink);
+   notice.Text=s;notice.Foreground=B(warning?"#FFE0BF":White);
    banner.Background=B(warning?"#432D2C":"#22375A");banner.BorderBrush=B(warning?"#815242":"#405C84");
    banner.Visibility=Visibility.Visible;toastUntil=DateTime.UtcNow.AddSeconds(warning?8:3);AnimatePage(banner);
   }
-  void Go(int tab){if(busy || exiting || updateInstalling)return;page=tab;draft=null;Render();}
+  void Go(int tab){if(busy || exiting || updateInstalling)return;page=tab;draft=null;portDraft=null;chooseScope=false;Render();}
   void Render(){
    content.Children.Clear();banner.Visibility=Visibility.Collapsed;
    drawnOnline=api.Connected;
+   connectControl=null;statusLabel=usage=locationLabel=speedDown=speedUp=null;
+   updateButton=null;updateSummary=null;
    if(api.Me==null)LoginScreen();
    else{
-    var side=new Grid{Background=B(Side),Width=202,HorizontalAlignment=HorizontalAlignment.Left,Margin=M(0,-40)};
-    var nav=Col(Sp(Brand(),12,0,0,41));nav.Margin=M(14,30,14,0);
+    var side=new Grid{Background=B(Side),Width=190,HorizontalAlignment=HorizontalAlignment.Left,Margin=M(0,-40)};
+    var nav=Col(Sp(Brand(),12,0,0,49));nav.Margin=M(14,27,14,0);
     var labels=new[]{"连接概览","代理方式","分流设置","偏好设置"};
     var glyphs=new[]{"\uE80F","\uE968","\uE8B1","\uE713"};
     for(int i=0;i<4;i++){
-     int j=i;string c=page==i?"#99C7FF":Gray;
-     var bt=Btn(Row(Sp(Icon(glyphs[i],18,c),4,0,14),T(labels[i],14,c,true)),46,page==i?Select:"Transparent",Ink,10,labels[i]);
-     bt.HorizontalContentAlignment=HorizontalAlignment.Left;bt.Click+=delegate{Go(j);};
-     nav.Children.Add(Sp(bt,0,0,0,7));
+     int j=i;bool on=page==i;string color=on?Blue:Gray;
+     var icon=Icon(glyphs[i],18,color);
+     var line=Row(Sp(icon,6,0,14),T(labels[i],14,color,on));
+     var bt=Btn(line,48,on?Select:"Transparent",Ink,13,labels[i]);
+     bt.HorizontalContentAlignment=HorizontalAlignment.Left;
+     bt.Click+=delegate{if(page!=j)Go(j);};
+     nav.Children.Add(Sp(bt,0,0,0,9));
     }
     side.Children.Add(nav);
-    var a=api.Me;var avatar=Box(Latin(a.username.Substring(0,1).ToUpperInvariant(),18,Blue,true),"#203960",20,0,null);
-    avatar.Width=avatar.Height=40;avatar.Child.SetValue(HorizontalAlignmentProperty,HorizontalAlignment.Center);
-    var name=T(a.username,14,Ink,true);name.MaxWidth=100;name.TextWrapping=TextWrapping.NoWrap;name.TextTrimming=TextTrimming.CharacterEllipsis;name.ToolTip=a.username;
-    var profile=Row(avatar,Sp(Col(name,Sp(T(a.status=="active"?"已开通":Status(a.status),12,a.status=="active"?Teal:Warn),0,3)),10));
-    var account=Btn(profile,58,"Transparent",Ink,10,"账号与偏好设置");account.HorizontalContentAlignment=HorizontalAlignment.Left;account.Padding=M(6,0,6);account.Click+=delegate{Go(3);};
-    var foot=Col(Sp(Rule(),0,0,0,12),account);foot.VerticalAlignment=VerticalAlignment.Bottom;foot.Margin=M(16,0,16,19);
-    side.Children.Add(foot);content.Children.Add(side);
-    var pane=new Grid{Width=686,Height=590,Margin=M(230,0,0,0),HorizontalAlignment=HorizontalAlignment.Left,VerticalAlignment=VerticalAlignment.Top};
+    var a=api.Me;
+    var avatar=Box(Latin(a.username.Substring(0,1).ToUpperInvariant(),17,White,true),Blue,14,0,null);
+    avatar.Background=Grad("#3570EE","#7757EB",42);
+    avatar.Width=avatar.Height=39;avatar.Child.SetValue(HorizontalAlignmentProperty,HorizontalAlignment.Center);
+    var name=Short(a.username,14,Ink,95);
+    var badge=Row(Dot(a.status=="active"?Teal:Warn,6),Sp(T(a.status=="active"?"已开通":Status(a.status),12,a.status=="active"?Teal:Warn),6));
+    var profile=Row(avatar,Sp(Col(name,Sp(badge,0,3)),10));
+    var account=Btn(profile,56,"Transparent",Ink,10,"账号与偏好设置");
+    account.HorizontalContentAlignment=HorizontalAlignment.Left;account.Padding=M(6,0,6);account.Click+=delegate{Go(3);};
+    var foot=Col(Sp(Rule(),6,0,6,12),account);foot.VerticalAlignment=VerticalAlignment.Bottom;foot.Margin=M(15,0,15,17);
+    side.Children.Add(foot);
+    var rail=Box(null,Line,0,0,null);rail.Width=1;rail.HorizontalAlignment=HorizontalAlignment.Right;side.Children.Add(rail);
+    content.Children.Add(side);
+    var pane=new Grid{Width=704,Height=594,Margin=M(219,0,0,0),HorizontalAlignment=HorizontalAlignment.Left,VerticalAlignment=VerticalAlignment.Top};
     content.Children.Add(pane);
-    var title=T(labels[page],25,Ink,true);
-    var refresh=Btn(Row(Icon("\uE72C",14,Blue),Sp(T("刷新状态",13,Gray),7)),34,"Transparent",Ink,9,"刷新状态");refresh.Click+=async delegate{await Act("refresh");};
+    var title=T(labels[page],24,Ink,true);
+    var refresh=Btn(Row(Icon("\uE72C",14,Blue),Sp(T("刷新状态",13,Blue,true),8)),36,White,Ink,11,"刷新状态");
+    refresh.Click+=async delegate{await Act("refresh");};
     var head=Split(title,refresh);head.Height=40;head.VerticalAlignment=VerticalAlignment.Top;pane.Children.Add(head);
-    var body=new Grid{Margin=M(0,58,0,0)};pane.Children.Add(body);
+    var body=new Grid{Margin=M(0,57,0,0)};pane.Children.Add(body);
     if(page==0)Overview(body);else if(page==1)AccessPage(body);else if(page==2)RulePage(body);else SettingsPage(body);
     AnimatePage(body);
    }
@@ -178,43 +196,86 @@ namespace PcLink{
    RefreshUpdateUI();
   }
   void LoginScreen(){
-   var art=new Grid{Width=452,Height=660,ClipToBounds=true,HorizontalAlignment=HorizontalAlignment.Left,Margin=M(0,-40)};
-   art.Background=Grad("#151E42","#0A1229",55);
-   Pin(art,Orbit(452,660,651,-100,186,true),0,0);
-   Pin(art,Brand(),38,32);
-   Pin(art,T("从这里，连接世界。",32,Ink,true),39,137);
-   Pin(art,T("一条线路，按你的方式连接。",15,"#B2C9E9"),40,193);
-   updateSummary=null;
-   updateButton=Btn("检查更新",34,"#203960","#DCF0FF",9);
-   updateButton.FontSize=13;
-   updateButton.Click+=delegate{OpenUpdates();};
-   Pin(art,Row(T("v"+LocalVersion+"  ·  开源版",13,"#D9E6FC",true),Sp(updateButton,14)),38,583);
+   var art=new Grid{Width=444,Height=660,ClipToBounds=true,HorizontalAlignment=HorizontalAlignment.Left,Margin=M(0,-40)};
+   art.Children.Add(Vista(true));
+   Pin(art,Row(Img("mark",39),Sp(Latin("sitsike",27,White,true),11,-2)),38,36);
+   Pin(art,T("随时出发。",38,White,true),36,146);
+   Pin(art,T("一键接入，自动切换可用线路",15,"#DBEFFF"),39,208);
+   updateButton=Btn("检查更新",35,"#29FFFFFF",White,11);
+   updateButton.FontSize=13;updateButton.Click+=delegate{OpenUpdates();};
+   Pin(art,Row(T("v"+LocalVersion+"  ·  开源版",13,"#E0EAFE",true),Sp(updateButton,16)),38,593);
    content.Children.Add(art);
-   var rights=new Grid{Margin=M(452,0,0,30)};content.Children.Add(rights);
-   var form=new StackPanel{Width=344,VerticalAlignment=VerticalAlignment.Center};rights.Children.Add(form);
-   form.Children.Add(T(register?"创建账号":"欢迎回来",29,Ink,true));
-   form.Children.Add(Sp(T(register?"注册后，由管理员开通使用权限。":"登录你的 sitsike 账号",14,Gray),0,7,0,25));
-   var tabs=new Grid{Height=41};var tab=Btn("登录",35,register?"Transparent":Select,register?Gray:Ink);
-   var tab2=Btn("注册",35,!register?"Transparent":Select,!register?Gray:Ink);
+   var rights=new Grid{Margin=M(444,0,0,33)};content.Children.Add(rights);
+   var form=new StackPanel{Width=330,VerticalAlignment=VerticalAlignment.Center};rights.Children.Add(form);
+   form.Children.Add(T(register?"创建账号":"欢迎回来",28,Ink,true));
+   var subtitle=register?"完成注册后，等待管理员开通":api.Remembered?"同意条款后可恢复上次登录，或使用其他账号":"登录你的 sitsike 账号";
+   form.Children.Add(Sp(T(subtitle,14,Gray),0,7,0,22));
+   var tab=Btn("登录",37,register?"Transparent":White,register?Gray:Blue,10);
+   var tab2=Btn("注册",37,!register?"Transparent":White,!register?Gray:Blue,10);
    tab.Click+=delegate{Switch(false);};tab2.Click+=delegate{Switch(true);};
-   tabs.Children.Add(Sp(Split(tab,tab2,true,3),3,0,3));form.Children.Add(Box(tabs,"#131E34",11,0,null));
+   form.Children.Add(Box(Split(tab,tab2,true,3),"#E6EDF9",14,4,null));
    foreach(Control ctl in new Control[]{username,password,confirm}){
     var old=ctl.Parent as Border;if(old!=null)old.Child=null;
    }
    var rem=remember.Parent as Panel;if(rem!=null)rem.Children.Remove(remember);
-   form.Children.Add(Sp(T("账号",13,Gray),0,19,0,7));form.Children.Add(Input(username,"账号"));
-   form.Children.Add(Sp(T(register?"密码   ·   10 至 128 个字符":"密码",13,Gray),0,16,0,7));form.Children.Add(Input(password,"密码"));
-   if(register){form.Children.Add(Sp(T("确认密码",13,Gray),0,15,0,7));form.Children.Add(Input(confirm,"确认密码"));}
-   if(!register)form.Children.Add(Sp(remember,0,18));
-   submit=Btn(register?"注册并登录":"登录",48,"#3877F6");submit.Background=Grad("#397FF6","#5A61F4");submit.IsDefault=true;
+   form.Children.Add(Sp(T("账号",13,Gray,true),0,22,0,7));form.Children.Add(Input(username,"账号",46));
+   form.Children.Add(Sp(T(register?"密码   ·   10 至 128 个字符":"密码",13,Gray,true),0,17,0,7));form.Children.Add(Input(password,"密码",46));
+   if(register){form.Children.Add(Sp(T("确认密码",13,Gray,true),0,17,0,7));form.Children.Add(Input(confirm,"确认密码",46));}
+   if(!register)form.Children.Add(Sp(remember,0,15));
+   agreement=new CheckBox{Content="已阅读并同意",Foreground=B(Gray),FontSize=13,IsChecked=false,
+    Cursor=Cursors.Hand,VerticalContentAlignment=VerticalAlignment.Center};
+   System.Windows.Automation.AutomationProperties.SetName(agreement,"已阅读并同意《服务与隐私条款》");
+   var terms=Btn("《服务与隐私条款》",29,"Transparent",Blue,7);
+   terms.Padding=M(0);terms.FontSize=13;
+   terms.Click+=delegate{OpenTerms();};
+   form.Children.Add(Sp(Row(agreement,terms),0,register?12:6));
+   submit=Primary(Row(T(register?"注册并登录":"登录",15,White,true),Sp(Icon("\uE72A",15,White),12)),49,register?"注册并登录":"登录");submit.IsDefault=true;
    submit.Click+=async delegate{await Act(register?"register":"login");};
-   form.Children.Add(Sp(submit,0,23));
+   submit.IsEnabled=false;form.Children.Add(Sp(submit,0,13));
+   Button resume=null;
    if(api.Remembered&&!register){
-    var resume=Btn("重试恢复登录",30,"Transparent",Blue);resume.Click+=async delegate{await Act("resume");};form.Children.Add(resume);
+    resume=Btn("恢复上次登录",34,"Transparent",Blue);resume.Click+=async delegate{await Act("resume");};
+    resume.IsEnabled=false;form.Children.Add(Sp(resume,0,4));
    }
-   var hint=T(register?"账号首位用字母或数字，可含点、下划线和短横线。":"已有账号可直接登录，无需重新注册。",12,Dim);
-   hint.TextAlignment=TextAlignment.Center;form.Children.Add(Sp(hint,0,15));
+   RoutedEventHandler sync=delegate{
+    submit.IsEnabled=agreement.IsChecked==true;
+    if(resume!=null)resume.IsEnabled=submit.IsEnabled;
+   };
+   agreement.Checked+=sync;agreement.Unchecked+=sync;
+   var hint=T((register?"账号为 3 至 32 位，以字母或数字开头\n":"")+"服务会记录登录与连接事件。共享目标日志需另行开启。",12,Dim);
+   hint.TextAlignment=TextAlignment.Center;form.Children.Add(Sp(hint,0,12));
    AnimatePage(form);
+  }
+  void OpenTerms(){
+   if(termsOverlay!=null||updateOverlay!=null||busy||exiting)return;
+   content.IsEnabled=false;banner.Visibility=Visibility.Collapsed;
+   termsOverlay=new Grid{Background=B("#9C0C1C3A"),Focusable=true};
+   var close=GlyphBtn("\uE8BB","关闭条款");close.Click+=delegate{DismissTerms();};
+   var header=Split(Row(IconTile("\uE72E",Blue,Select,42),Sp(T("服务与隐私条款",21,Ink,true),14)),close);
+   var items=Col(header,Sp(Rule(),0,18,0,16));
+   Action<string,string,string> section=delegate(string symbol,string title,string detail){
+     var copy=T(detail,13,Gray);copy.LineHeight=21;
+     var group=Col(T(title,14,Ink,true),Sp(copy,0,4));group.Width=385;
+     var tile=Icon(symbol,17,Blue);tile.VerticalAlignment=VerticalAlignment.Top;
+     items.Children.Add(Sp(Row(Sp(tile,0,2,15),group),1,0,0,15));
+   };
+   section("\uE77B","账号与服务","仅使用本人获准的账号。管理员设置可用线路、限速、流量和有效期。请遵守适用法律及服务规则。");
+   section("\uE8FD","服务记录","自动记录登录与连接事件、时间和所用服务器，保留 30 天，用于权限管理、统计与排障。");
+   section("\uE7B8","可选的目标日志","默认关闭。在偏好设置中主动开启后，代理连接的目标域名和端口会提供给最高管理员排障，仅其可查。保留 30 天，不记录完整网址、网页内容或密码。");
+   section("\uE946","你的选择","断开后可随时关闭共享。该选择仅在本次登录期间对当前账号生效，退出后清除。关闭窗口后程序仍在托盘运行。");
+   var ok=Primary("返回",41);ok.Width=106;ok.HorizontalAlignment=HorizontalAlignment.Right;
+   ok.Click+=delegate{DismissTerms();};
+   items.Children.Add(Sp(ok,0,2));
+   var card=Box(items,White,22,26,Line);card.Width=486;card.VerticalAlignment=VerticalAlignment.Center;
+   termsOverlay.Children.Add(card);
+   termsOverlay.PreviewKeyDown+=delegate(object sender,KeyEventArgs e){if(e.Key==Key.Escape){DismissTerms();e.Handled=true;}};
+   host.Children.Add(termsOverlay);AnimatePage(card);ok.Focus();
+  }
+  void DismissTerms(){
+   if(termsOverlay==null)return;
+   host.Children.Remove(termsOverlay);termsOverlay=null;
+   content.IsEnabled=!busy&&!exiting&&updateOverlay==null;
+   if(agreement!=null&&IsVisible&&content.IsEnabled)agreement.Focus();
   }
   void Switch(bool mode){if(busy || register==mode)return;register=mode;password.Clear();confirm.Clear();Render();username.Focus();}
   static string Status(string s){
@@ -224,112 +285,173 @@ namespace PcLink{
    if(value<=0)return "0 MB";if(value<1000000)return "<1 MB";
    return value>=1000000000?(value/1000000000d).ToString("0.##")+" GB":(value/1000000d).ToString("0.##")+" MB";
   }
+  static string Location(Account user){
+   return user!=null&&!String.IsNullOrWhiteSpace(user.server_name)?user.server_name:Deployment.LocationName;
+  }
+  static bool Limited(Account a){return a!=null&&(a.download_mbps>0||a.upload_mbps>0);}
+  static string Rate(int value){return value==0?"不限":value+" Mbps";}
+  static bool PolicyChanged(Account before,Account after){
+   return before==null||after==null||before.status!=after.status||before.server_id!=after.server_id||
+    before.server_name!=after.server_name||before.download_mbps!=after.download_mbps||before.upload_mbps!=after.upload_mbps;
+  }
   void UpdateAccount(){
    var a=api.Me;if(a==null||page!=0||usage==null)return;
-   usage.Text=Amount(a.used_bytes);
-   double f=a.quota_bytes>0?Math.Min(1,(double)a.used_bytes/a.quota_bytes):0;
-   percent.Text=a.quota_bytes>0?f.ToString("P0",CultureInfo.InvariantCulture):"不限";
-   remaining.Text=a.status=="pending"?"等待管理员分配":a.quota_bytes<=0?"不限流量":"共 "+Amount(a.quota_bytes)+"    ·    剩余 "+Amount(a.quota_bytes-a.used_bytes);
-   if(Motion && !preview)usedBar.BeginAnimation(WidthProperty,Ease(f*291,550));else usedBar.Width=f*291;
-   usedBar.Background=f>.9?B(Warn):(Brush)Grad("#4482FF",Teal);
-   if(a.status=="pending"){expires.Text="待开通";summary.Text="请将账号名发给管理员。";}
+   usage.Text=a.status=="pending"?"—":Amount(a.used_bytes);usage.ToolTip=usage.Text;
+   locationLabel.Text=a.status=="pending"?"等待分配":Location(a);locationLabel.ToolTip=locationLabel.Text;
+   speedDown.Text=a.status=="pending"?"—":Rate(a.download_mbps);
+   speedUp.Text=a.status=="pending"?"—":Rate(a.upload_mbps);
+   double f=a.status!="pending"&&a.quota_bytes>0?Math.Min(1,(double)a.used_bytes/a.quota_bytes):0;
+   percent.Text=a.status=="pending"?"—":a.quota_bytes>0?Math.Round(f*100)+"%":"∞";
+   remaining.Text=a.status=="pending"?"等待分配":a.quota_bytes<=0?"不限流量":"共 "+Amount(a.quota_bytes);
+   remaining.ToolTip=a.status=="pending"||a.quota_bytes<=0?remaining.Text:"剩余 "+Amount(a.quota_bytes-a.used_bytes);
+   FillMeter(f);
+   summary.ToolTip=null;
+   if(a.status=="pending"){expires.Text="待开通";summary.Text="请联系管理员";}
    else if(a.expires_at>0 && a.expires_at<253402271999L){
     var end=new DateTime(1970,1,1,0,0,0,DateTimeKind.Utc).AddSeconds(a.expires_at);
     expires.Text=end.AddHours(8).ToString("yyyy.MM.dd");
     double days=(end-DateTime.UtcNow).TotalDays;
-    summary.Text=end.AddHours(8).ToString("HH:mm")+"  北京时间   ·   "+(days<=0?"已到期":days<1?"不足一天":"剩余 "+Math.Floor(days)+" 天");
+    summary.Text=days<=0?"已到期":days<1?"不足一天":"剩余 "+Math.Floor(days)+" 天";
+    summary.ToolTip=end.AddHours(8).ToString("yyyy.MM.dd HH:mm")+"  北京时间";
    }else{expires.Text="长期有效";summary.Text="未设置到期时间";}
   }
   void UpdateTime(){var n=watch.Elapsed;duration.Text=String.Format("{0:00}:{1:00}:{2:00}",(int)n.TotalHours,n.Minutes,n.Seconds);}
   void Overview(Grid pane){
-   var a=api.Me;var o=api.Connected;
-   var box=new Grid{Height=234,Width=686,Background=Grad("#182A52","#111A37",25)};Radius(box,19);
-   Pin(box,Orbit(686,234,446,269,-42,true),0,0);
-   var fade=new Border{Width=421,Height=234,Background=new LinearGradientBrush(B("#14264B").Color,B("#0014264B").Color,0)};
-   Pin(box,fade,0,0);
-   var chip=Row(Dot(o?Teal:a.status=="active"?Blue:Warn,8),Sp(T(o?"已连接":Status(a.status),14,o?Teal:a.status=="active"?"#A3C9FF":Warn,true),8));
-   Pin(box,chip,28,24);
-   Pin(box,T(Deployment.LocationName,30,Ink,true),26,56);
+   var a=api.Me;var o=api.Connected;bool active=a.status=="active";
+   var box=new Grid{Height=216,Width=704};
+   box.Children.Add(Vista(false,o));
+   var light=o?"#75FFDC":active?"#BCDAFF":"#FFD7B2";
+   statusLabel=T(o?"已连接":Status(a.status),13,White,true);
+   var status=Box(Row(Dot(light,7),Sp(statusLabel,8)),"#37102158",14,0,"#36FFFFFF");status.Padding=M(12,5,12,5);
    var clockParent=duration.Parent as Panel;if(clockParent!=null)clockParent.Children.Remove(duration);
    UpdateTime();
-   var transport=o?(api.OnTcp?"TCP 备用线路":"Hysteria 2 · UDP"):(api.Prefs.TcpOnly?"仅用 TCP":"自动选择 · UDP / TCP");
-   Pin(box,Row(T(transport,14,o&&api.OnTcp?Teal:"#B0C3E1"),Sp(Dot("#667FAD",4),12,0,12),duration),28,109);
-   connectControl=Btn(Row(Icon("\uE7E8",18,o?Teal:Ink),Sp(T(o?"断开连接":a.status=="active"?"一键连接":Status(a.status),15,o?Teal:Ink,true),11)),48,"#396AFF",Ink,24,"连接或断开");
-   connectControl.Width=158;connectControl.IsEnabled=o||a.status=="active";connectControl.Click+=delegate{_Power();};
-   connectControl.Background=o?(Brush)B("#154A53"):Grad("#347DFD","#565CF4");Pin(box,connectControl,27,158);
+   Pin(box,Row(status,Sp(duration,14)),25,26);
+   locationLabel=Short(Location(a),29,White,322);
+   Pin(box,locationLabel,25,75);
+   var transport=a.status=="pending"?"待开通":Limited(a)?"限速 TCP":o?(api.OnTcp?"TCP 备用":"UDP"):(api.Prefs.TcpOnly?"仅用 TCP":"自动切换");
+   Pin(box,Row(Icon("\uE968",15,"#C7E1FF"),Sp(T("Hysteria 2   /   "+transport,14,"#EDF6FF"),9)),27,133);
+   var waves=new Canvas{Width=170,Height=170};
+   for(int i=0;i<3;i++){
+    var border=Disc(waves,85,85,80-i*11,i==2?"#25D7F5FF":"#10FFFFFF","#67FCFFFF",1);
+    if(i==0){
+     border.RenderTransformOrigin=new Point(.5,.5);
+     var scale=new ScaleTransform(1,1);border.RenderTransform=scale;
+     Loop(border,scale,ScaleTransform.ScaleXProperty,.92,1.05,2.1,true);
+     Loop(border,scale,ScaleTransform.ScaleYProperty,.92,1.05,2.1,true);
+    }
+   }
+   Pin(box,waves,455,23);
+   string command=o?"断开连接":active?"一键连接":Status(a.status);
+   var symbol=Icon(active||o?"\uE7E8":"\uE72E",30,o?Teal:Blue);symbol.HorizontalAlignment=HorizontalAlignment.Center;
+   var label=T(command,13,o?Teal:Blue,true);label.HorizontalAlignment=HorizontalAlignment.Center;
+   connectControl=Btn(Col(symbol,Sp(label,0,8)),102,White,Ink,51,command);
+   connectControl.Padding=new Thickness(0);connectControl.Width=102;
+   if(!active&&!o)connectControl.Opacity=.92;
+   connectControl.IsEnabled=o||active;connectControl.Click+=delegate{_Power();};
+   Pin(box,connectControl,489,57);
    var body=Col(box);pane.Children.Add(body);
    var entry=Quick("\uE968","接入方式",Channel(api.Prefs),1);
    var rules=Quick("\uE8B1","分流模式",Mode(api.Prefs),2);
-   body.Children.Add(Sp(Split(entry,rules,true,14),0,14));
-   usage=Latin("",24,Ink,true);percent=Latin("",14,Blue,true);remaining=T("",12,Gray);expires=Latin("",24,Ink,true);summary=T("",12,Gray);
-   usedBar=Box(null,"#4079FC",4,0,null);usedBar.Height=6;usedBar.HorizontalAlignment=HorizontalAlignment.Left;usedBar.Width=0;
-   var meter=Box(usedBar,"#263655",5,0,null);meter.Height=6;
-   var left=Box(Col(Split(T("已用流量",13,Gray),percent),Sp(usage,0,5),Sp(meter,0,10,0,9),remaining),Surface,15,20);
-   var right=Box(Col(Split(T("到期时间",13,Gray),Icon("\uE787",17,Blue)),Sp(expires,0,5),Sp(summary,0,21)),Surface,15,20);
-   left.Height=right.Height=140;body.Children.Add(Sp(Split(left,right,true,14),0,14));
+   body.Children.Add(Sp(Split(entry,rules,true,14),0,15));
+   usage=Short("",20,Ink,133);remaining=Short("",12,Gray,133,false);expires=Latin("",20,Ink,true);summary=T("",12,Gray);
+   speedDown=Latin("",14,Ink,true);speedUp=Latin("",14,Ink,true);
+   var upper=Col(T("已用流量",13,Gray),Sp(usage,0,8),Sp(remaining,0,6));
+   var left=Box(Split(upper,Meter()),Surface,17,19);left.Width=250;
+   var right=Box(Col(Split(T("到期时间",13,Gray),Icon("\uE787",16,Teal)),Sp(expires,0,6),Sp(summary,0,6)),Surface,17,19);right.Width=207;
+   var rates=Col(T("账号限速",13,Gray),
+    Sp(Row(Icon("\uE74B",14,Blue),Sp(T("下载",12,Gray),7,0,12),speedDown),0,9),
+    Sp(Row(Icon("\uE74A",14,Teal),Sp(T("上传",12,Gray),7,0,12),speedUp),0,8));
+   rates.ToolTip="显示账号的下载和上传上限，实际速度取决于线路和网络。";
+   var middle=Box(rates,Surface,17,19);middle.Width=219;
+   left.Height=right.Height=middle.Height=117;
+   body.Children.Add(Sp(Row(left,Sp(middle,14,0,14),right),0,14));
    UpdateAccount();
-   string note=a.status=="pending"?"请将账号名发给管理员，开通后刷新状态。":a.status!="active"?"请联系管理员更新账号权限或额度。":
-       api.Prefs.Access=="local"?"本地代理不会修改 Windows 设置。连接后可复制应用端口。":
-       api.Prefs.Access=="tun"?"TUN 需要管理员权限。连接前请确认未运行其他代理。":"连接时将使用 Windows 系统代理，断开后恢复之前的设置。";
+   string note=a.status=="pending"?"管理员开通后，可刷新账号状态。":a.status!="active"?"请联系管理员更新账号权限或额度。":
+       api.Prefs.Access=="local"?"仅供手动设置代理端口的应用使用，系统代理保持不变。":
+       api.Prefs.Access=="tun"?"虚拟网卡接管 TCP 和 UDP，需要管理员权限。":"仅接管遵循系统代理的应用，断开后恢复原设置。";
    if(o){
     var addr=Row(Icon("\uE774",15,Teal),Sp(T("本机端口",13,Gray),7),Sp(CopyPort("HTTP",api.HttpPort),6),Sp(CopyPort("SOCKS5",api.SocksPort),2));
-    body.Children.Add(Sp(addr,1,8));
-   }else body.Children.Add(Sp(Row(Icon("\uE946",15,Dim),Sp(T(note,12,Gray),8)),2,18));
+    body.Children.Add(Sp(addr,1,15));
+   }else{
+    var footer=Row(Icon("\uE946",15,Dim),Sp(T(note,12,Gray),8));
+    if(active&&(api.Prefs.Access=="local"||api.Prefs.Access=="system"&&api.Prefs.Mode!="global")){
+     var all=Btn(Row(Icon("\uE774",15,Blue),Sp(T("切至系统全局",13,Blue,true),8)),37,Select,Blue,11,"切至系统全局");
+     all.ToolTip="保存为系统代理和全局分流。点击连接后才会接管系统代理，不会覆盖其他代理。";
+     all.Click+=delegate{SaveSystemGlobal();};
+     body.Children.Add(Sp(Split(footer,all),1,17));
+    }else body.Children.Add(Sp(footer,1,25));
+   }
+  }
+  void SaveSystemGlobal(){
+   if(api.Connected||busy||exiting||updateInstalling)return;
+   try{
+    draft=null;
+    var p=Draft();p.Access="system";p.Mode="global";
+    api.Apply(p);draft=null;api.NeedsRepair=false;Render();
+    Notify("已选择系统代理和全局分流。连接后生效，已有代理不会被覆盖。");
+   }catch(Exception ex){draft=null;Notify(ex.Message,true);}
   }
   Button CopyPort(string protocol,int port){
    var bt=Btn(protocol+"   127.0.0.1:"+port+"   ⧉",32,"Transparent",Blue,8,"复制 "+protocol+" 地址");bt.FontSize=12;
    bt.Click+=delegate{try{Clipboard.SetText("127.0.0.1:"+port);Notify(protocol+" 地址已复制");}catch{Notify("剪贴板正在使用，请重试。",true);}};return bt;
   }
   Button Quick(string glyph,string caption,string value,int tab){
-   var tile=Box(Icon(glyph,19,Blue),"#21395C",12,0,null);tile.Width=tile.Height=40;tile.Child.SetValue(HorizontalAlignmentProperty,HorizontalAlignment.Center);
-   var g=Split(Row(tile,Sp(Col(T(caption,12,Gray),Sp(T(value,16,Ink,true),0,4)),14)),Icon("\uE76C",14,Dim));g.Width=291;
-   var b=Btn(g,82,Surface,Ink,15,caption);b.Click+=delegate{Go(tab);};return b;
+   var tile=IconTile(glyph,tab==1?Blue:Violet,tab==1?Select:"#F0EBFF",43);
+   var g=Split(Row(tile,Sp(Col(T(caption,12,Gray),Sp(T(value,16,Ink,true),0,4)),13)),Icon("\uE76C",14,Dim));g.Width=301;
+   var b=Btn(g,87,Surface,Ink,16,caption);b.Click+=delegate{Go(tab);};return b;
   }
   async Task Act(string kind){
-   if(busy||exiting||updateInstalling)return;
+   if(busy||exiting||updateInstalling||termsOverlay!=null)return;
+   if(kind=="autoResume"&&(!api.Remembered||!api.TermsAccepted))return;
+   if((kind=="login"||kind=="register"||kind=="resume")&&(agreement==null||agreement.IsChecked!=true)){
+    Notify("请先阅读并同意服务与隐私条款。",true);return;
+   }
    busy=true;
    if(pulsing){api.CancelRequest();while(pulsing)await Task.Delay(40);}
    if(exiting){busy=false;return;}
    var old=api.Me;bool was=api.Connected;content.IsEnabled=false;TrayStatus();banner.Visibility=Visibility.Collapsed;
    string error=null;
-   if(api.Me==null && submit!=null)submit.Content=kind=="resume"?"正在恢复登录…":"请稍候…";
+   if(api.Me==null && submit!=null)submit.Content=(kind=="resume"||kind=="autoResume")?"正在恢复登录…":"请稍候…";
    if(page==0 && connectControl!=null && (kind=="connect"||kind=="disconnect")){
-     var spin=Icon("\uE895",17,Ink);spin.RenderTransformOrigin=new Point(.5,.5);var tr=new RotateTransform();spin.RenderTransform=tr;
-     tr.BeginAnimation(RotateTransform.AngleProperty,new DoubleAnimation(0,360,TimeSpan.FromSeconds(.95)){RepeatBehavior=RepeatBehavior.Forever});
-     connectControl.Content=Row(spin,Sp(T(kind=="connect"?"连接中…":"断开中…",14,Ink,true),8));
+     var spin=Icon("\uE895",28,Blue);spin.RenderTransformOrigin=new Point(.5,.5);var tr=new RotateTransform();spin.RenderTransform=tr;
+     Loop(spin,tr,RotateTransform.AngleProperty,0,360,.9);
+     connectControl.Content=spin;
+     if(statusLabel!=null)statusLabel.Text=kind=="connect"?"连接中…":"断开中…";
    }
    try{
     if(kind=="login" || kind=="register"){
      string user=username.Text.Trim();
      if(!System.Text.RegularExpressions.Regex.IsMatch(user,@"\A[a-zA-Z0-9][a-zA-Z0-9_.-]{2,31}\z"))throw new Exception("账号需为 3 至 32 位，首位为字母或数字。");
      if(password.Password.Length<10)throw new Exception("密码需为 10 至 128 个字符。");
+     if(kind=="register"&&password.Password!=confirm.Password)throw new Exception("两次密码输入不一致。");
+     api.AcceptTerms();
      if(kind=="register"){
-      if(password.Password!=confirm.Password)throw new Exception("两次密码输入不一致。");
       await api.Register(user,password.Password,false);
      }else await api.Login(user,password.Password,remember.IsChecked==true);
      password.Clear();confirm.Clear();register=false;page=0;
-    }else if(kind=="logout"){await api.Logout();}
+    }else if(kind=="resume"){api.AcceptTerms();password.Clear();confirm.Clear();await api.Refresh();}
+    else if(kind=="logout"){await api.Logout();}
     else if(kind=="connect"){await api.Connect();watch.Restart();}
     else if(kind=="disconnect"){await api.Disconnect();}
     else await api.Refresh();
    }catch(Exception ex){error=ex.Message;}
    finally{
-    busy=false;content.IsEnabled=!exiting&&updateOverlay==null;
-    if(api.Me==null && old!=null){username.Clear();password.Clear();confirm.Clear();register=false;remember.IsChecked=false;page=0;}
+    busy=false;content.IsEnabled=!exiting&&updateOverlay==null&&termsOverlay==null;
+    if(api.Me==null && old!=null){username.Clear();password.Clear();confirm.Clear();register=false;remember.IsChecked=false;page=0;draft=null;portDraft=null;chooseScope=false;}
     if(!api.Connected)watch.Reset();
     next=DateTime.UtcNow.AddSeconds(30);healthDue=DateTime.UtcNow.AddSeconds(3);
-    bool redraw=kind!="pulse"&&kind!="refresh"||old==null||api.Me==null||was!=api.Connected||old.status!=api.Me.status;
+    bool redraw=kind!="pulse"&&kind!="refresh"||PolicyChanged(old,api.Me)||was!=api.Connected;
     if(redraw)Render();else{UpdateAccount();TrayStatus();}
     if(error!=null)Notify(error,true);
     else if(was&&!api.Connected&&kind!="disconnect"&&kind!="logout")Notify("当前连接已断开，请确认账号状态和网络。",true);
     else if(kind=="refresh")Notify("已刷新账号状态");
-    else if(kind=="connect"&&api.OnTcp)Notify("已通过 TCP 备用线路连接"+Deployment.LocationName+"。");
-    else if(kind=="connect"&&!IsVisible)Notify("已连接"+Deployment.LocationName);
+    else if(kind=="connect"&&api.OnTcp)Notify((Limited(api.Me)?"已通过 TCP 限速线路连接":"已通过 TCP 备用线路连接")+Location(api.Me)+"。");
+    else if(kind=="connect"&&!IsVisible)Notify("已连接"+Location(api.Me));
    }
   }
   async void Tick(object sender,EventArgs e){
    if(DateTime.UtcNow>=toastUntil)banner.Visibility=Visibility.Collapsed;
-   if(busy||exiting||updateInstalling)return;
+   if(busy||exiting||updateInstalling||termsOverlay!=null)return;
    UpdateTick();
    if(api.Me==null)return;
    if(api.Connected && IsVisible)UpdateTime();
@@ -348,8 +470,8 @@ namespace PcLink{
     catch(Exception ex){problem=ex.Message;}
     finally{pulsing=false;next=DateTime.UtcNow.AddSeconds(30);}
     if(exiting)return;
-    if(api.Me==null||old.status!=api.Me.status||was!=api.Connected){
-      if(api.Me==null){page=0;username.Clear();password.Clear();confirm.Clear();}
+    if(PolicyChanged(old,api.Me)||was!=api.Connected){
+      if(api.Me==null){page=0;draft=null;portDraft=null;chooseScope=false;username.Clear();password.Clear();confirm.Clear();}
       if(!api.Connected)watch.Reset();
       if(was&&!api.Connected && problem==null)problem="权限或代理状态发生变化，已断开连接。";
       Render();

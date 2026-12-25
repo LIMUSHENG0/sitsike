@@ -1,5 +1,7 @@
 """sitsike account service. One event loop, one SQLite writer, one dedicated Hysteria process."""
-from stream import stream, close_streams
+from stream import stream, close_streams, is_local_stream
+from fleet import Fleet, Fail, need, now, token, digest, result, status, migrate, installer_archive
+TERMS="2026-12-25.v1"
 import asyncio,os,sys,json,sqlite3,hashlib,time,secrets,ssl,re,logging,collections,contextlib,signal
 from pathlib import Path
 from aiohttp import web,ClientSession,ClientTimeout
@@ -10,23 +12,6 @@ PREFIX='/yunqiao'
 API=PREFIX+'/api'
 COOKIE='__Secure-yqadmin'
 BASE=Path(__file__).resolve().parent.parent
-def now():return int(time.time())
-def token():return secrets.token_urlsafe(32)
-def digest(k):return hashlib.sha256(k.encode('utf-8')).hexdigest()
-def result(**data):return web.json_response(dict(ok=True,**data))
-class Fail(Exception):
- def __init__(self,msg,code=400):self.msg=msg;self.code=code
-def need(b,msg='请求内容无效',code=400):
- if not b:raise Fail(msg,code)
-def status(u):
- if not u['enabled']:return 'disabled' if u['reviewed'] else 'pending'
- if u['expires_at'] and u['expires_at']<=now():return 'expired'
- if u['quota_bytes'] and u['upload_bytes']+u['download_bytes']>=u['quota_bytes']:return 'exhausted'
- return 'active'
-def public(u,online):
- return dict(id=u['id'],username=u['username'],status=status(u),enabled=bool(u['enabled']),quota_bytes=u['quota_bytes'],
-  used_bytes=u['upload_bytes']+u['download_bytes'],upload_bytes=u['upload_bytes'],download_bytes=u['download_bytes'],
-  expires_at=u['expires_at'],created_at=u['created_at'],last_seen=u['last_seen'],online=u['id'] in online)
 def password(p):
  need(isinstance(p,str) and 10<=len(p)<=128 and p.strip() and '\x00' not in p,'密码长度应为 10 至 128 个字符')
  return p
@@ -51,6 +36,7 @@ def connect(database):
  CREATE UNIQUE INDEX IF NOT EXISTS leases ON sessions(lease);
  CREATE TABLE IF NOT EXISTS events(at INTEGER NOT NULL,action TEXT NOT NULL,uid INTEGER,detail TEXT);
  """)
+ migrate(db)
  return db
 ph=PasswordHasher(time_cost=3,memory_cost=32768,parallelism=1)
 def setup(db,user,pw):
@@ -65,9 +51,12 @@ async def errors(req,handler):
   if req.method not in ('GET','POST','HEAD'):raise Fail('请求方法不支持',405)
   if req.method=='POST':
    need(req.content_type=='application/json','请使用 JSON 请求',415)
+   if req.path!=API+'/node/report':
+    need(req.content_length is None or req.content_length<=8192,'请求体过大',413)
    try:body=await asyncio.wait_for(req.json(),timeout=8)
    except (ValueError,UnicodeError,asyncio.TimeoutError):raise Fail('请求内容无效')
    need(isinstance(body,dict));req['body']=body
+   if req.path!=API+'/node/report' and req.content_length is None:need(len(await req.read())<=8192,'请求体过大',413)
   resp=await handler(req)
  except Fail as e:resp=web.json_response({'ok':False,'error':e.msg},status=e.code)
  except web.HTTPException as e:raise
@@ -78,16 +67,15 @@ async def errors(req,handler):
  resp.headers.update({'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','X-Frame-Options':'DENY',
   'Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'"})
  return resp
-class Service:
+class Service(Fleet):
  def __init__(self,db,conf):
   self.db=db;self.conf=conf
   self.one=lambda s,a=():self.db.execute(s,a).fetchone()
   self.exec=db.execute
-  self.lock=asyncio.Lock();self.sem=asyncio.Semaphore(2);self.hits={};self.online=set();self.healthy=0
+  self.lock=asyncio.Lock();self.sem=asyncio.Semaphore(2);self.hits={};self.online=set();self.healthy=float("-inf")
   self.dummy=ph.hash(token())
   self.active={}
- def event(self,action,uid=None,detail=''):
-  self.exec('insert into events values(?,?,?,?)',(now(),action,uid,detail))
+  self.init_fleet()
  def limit(self,key,n,period):
   t=time.monotonic()
   if len(self.hits)>10000: self.hits={k:v for k,v in self.hits.items() if v and t-v[-1]<3600}
@@ -106,6 +94,8 @@ class Service:
   self.limit(('source',ip),90,60)
   un=user_name(body.get('username',''));pw=password(body.get('password'))
   self.limit(('login',admin,un),10,120)
+  if not admin:
+   need(body.get('terms')==TERMS,'请更新至 2.3.0 或以上，并阅读同意服务与隐私条款',403)
   if op=='/register':
    need(un not in ('admin','administrator','root','yunqiao') and
         not self.one('select 1 from owner where username=?',(un,)),'账号不可用',409)
@@ -128,7 +118,9 @@ class Service:
    resp.set_cookie(COOKIE,raw,secure=True,httponly=True,samesite='Strict',path=API+'/admin',max_age=28800)
    return resp
   self.exec('update members set last_seen=? where id=?',(now(),uid))
-  return result(token=raw,account=public(self.member(uid),self.online))
+  if op=='/login':self.event('login',uid)
+  if body.get('terms')==TERMS:self.event('terms',uid,TERMS)
+  return result(token=raw,account=self.account(self.member(uid)))
  def member(self,uid):return self.one('select * from members where id=?',(uid,))
  def session(self,r,admin=False):
   if admin:raw=r.cookies.get(COOKIE,'')
@@ -145,7 +137,9 @@ class Service:
   s=self.session(r,True);a=self.one('select * from owner')
   op=r.path[len(API+'/admin/'):]
   if op=='users':
-   return result(csrf=s['csrf'],username=a['username'],server_time=now(),users=[public(u,self.online) for u in self.exec('select * from members order by id desc')])
+   nodes={n['id']:n for n in self.describe_all()}
+   return result(csrf=s['csrf'],username=a['username'],server_time=now(),servers=list(nodes.values()),
+    users=[self.account(u,nodes) for u in self.exec('select * from members order by id desc')])
   body=r['body']
   if op=='password':
    self.limit(('admin-change',),6,120)
@@ -164,37 +158,50 @@ class Service:
   need(type(active)==type(reset)==bool and type(exp)==type(quota)==int and 0<=quota<=9000000000000000 and 0<=exp<=253402300799,'流量或到期时间无效')
   async with self.lock:
    self.session(r,True)
-   if reset:await self.poll()
-   self.exec('update members set enabled=?,reviewed=1,quota_bytes=?,expires_at=?,upload_bytes=case when ? then 0 else upload_bytes end,download_bytes=case when ? then 0 else download_bytes end where id=?',(active,quota,exp,reset,reset,uid))
-   self.event('member.update',uid,json.dumps([active,quota,exp,reset]))
-   if status(self.member(uid))!='active':await self.revoke(uid)
-  return result(account=public(self.member(uid),self.online))
+   if reset:
+    await self.poll()
+    self.session(r,True)
+   u=self.member(uid)
+   node,down,up=self.policy(body,u)
+   changed=(node,down,up)!=(u['server_id'],u['download_mbps'],u['upload_mbps'])
+   self.exec('update members set server_id=?,download_mbps=?,upload_mbps=?,enabled=?,reviewed=1,quota_bytes=?,expires_at=?,upload_bytes=case when ? then 0 else upload_bytes end,download_bytes=case when ? then 0 else download_bytes end where id=?',(node,down,up,active,quota,exp,reset,reset,uid))
+   self.event('member.update',uid,('开通' if active else '停用') + f' · ↓{down or "不限"} ↑{up or "不限"}' + (' · 已重置用量' if reset else ''))
+   if reset:self.exec('delete from grants where uid=? and lease not in (select lease from sessions where lease is not null)',(uid,))
+   if changed or status(self.member(uid))!='active':await self.revoke(uid)
+  return result(account=self.account(self.member(uid)))
  async def client(self,r):
   s=self.session(r);uid=s['uid'];key=s['key'];u=self.member(uid);op=r.path[len(API+'/'):]
   self.exec('update members set last_seen=? where id=?',(now(),uid))
   if op=='logout' or op=='disconnect':
-   self.exec('update sessions set lease=null,valid=0 where key=?',(key,))
+   self.event(op,uid)
+   self.exec('update sessions set lease=null,valid=0,share_targets=0 where key=?',(key,))
    if op=='logout':self.exec('delete from sessions where key=?',(key,))
    if s['lease']:await self.kick([s['lease']])
    return result()
   ok=status(u)=='active'
   if op=='connect':
-   need(ok,'账号未开通或已到期，请联系管理员',403)
-   need(time.monotonic()-self.healthy<8,'线路暂不可用，请稍后再试',503)
    self.limit(('connect',uid),30,60)
+   n=self.server(u['server_id'])
+   if not ok or not self.ready(n):self.event('denied',uid,'账号不可用' if not ok else '服务器离线')
+   need(ok,'账号未开通或已到期，请联系管理员',403)
+   need(self.ready(n),'分配的服务器暂不可用，请联系管理员',503)
+   body=r['body']
+   if 'client_version' in body:need(body.get('terms')==TERMS,'请先同意服务与隐私条款',403)
+   if n['id']>1:need(body.get('terms')==TERMS,'请先升级到 2.3.0 或更高版本',409)
+   share=body.get('share_targets') is True and body.get('terms')==TERMS
    raw=token()
-   self.exec('update sessions set lease=?,valid=? where key=?',(digest(raw),now()+120,key))
+   self.exec('update sessions set lease=?,valid=?,share_targets=? where key=?',(digest(raw),now()+120,share,key))
+   if n['id']>1:self.exec('insert into grants values(?,?,?,?)',(digest(raw),uid,n['id'],now()))
+   self.event('connect',uid,'已授权目标诊断' if share else '已签发连接授权')
    if s['lease']:await self.kick([s['lease']])
-   return result(account=public(u,self.online),auth=raw,port=self.conf['port'],address=self.conf['address'],sni=self.conf['sni'])
+   return result(account=dict(self.account(u),share_targets=share),auth=raw,port=n['port'],address=n['address'],sni=n['host'])
   if ok and s['lease'] and s['valid']>now():
    self.exec('update sessions set valid=? where key=?',(now()+120,key))
-  return result(account=public(u,self.online),lease_active=bool(ok and s['lease'] and s['valid']>now()))
+  return result(account=self.account(u),lease_active=bool(ok and s['lease'] and s['valid']>now()))
  async def tunnel(self,r):
-  a=r['body'].get('auth')
-  if not isinstance(a,str) or not a or time.monotonic()-self.healthy>8:return web.json_response({'ok':False})
-  s=self.one('select * from sessions where lease=? and expires>? and valid>?',(digest(a),now(),now()))
-  if not s or status(self.member(s['uid']))!='active':return web.json_response({'ok':False})
-  return web.json_response({'ok':True,'id':str(s['uid'])+'-'+s['lease']})
+  b=r['body'];auth=b.get('auth')
+  via=isinstance(auth,str) and is_local_stream(self,digest(auth),b.get('addr'))
+  return web.json_response(self.authenticate(auth,self.server(1),via))
  async def stats(self,path,body=None):
   url='http://127.0.0.1:'+str(self.conf['stats_port'])+'/'+path
   async with self.http.request('GET' if body is None else 'POST',url,json=body,headers={'Authorization':self.conf['stats_secret']}) as x:
@@ -207,7 +214,7 @@ class Service:
    try:await self.stats('kick',targets)
    except Exception:LOG.warning('will retry cutoff')
  async def revoke(self,uid):
-  self.exec('update sessions set valid=0,lease=null where uid=?',(uid,))
+  self.exec('update sessions set valid=0,lease=null,share_targets=0 where uid=?',(uid,))
   await self.kick([i.split('-',1)[-1] for i in self.active if self.active[i]==uid])
  async def poll(self):
   traffic=await self.stats('traffic?clear=1')
@@ -226,8 +233,10 @@ class Service:
   invalid=[]
   for ident,uid in self.active.items():
    s=self.one('select * from sessions where lease=? and uid=? and expires>? and valid>?',(ident.split('-',1)[-1],uid,now(),now()))
-   if not s or status(self.member(uid))!='active':invalid.append(ident)
-  self.exec('''update sessions set valid=0,lease=null where lease is not null and
+   if not s or self.member(uid)['server_id']!=1 or status(self.member(uid))!='active':invalid.append(ident)
+  for x in self.exec('select distinct uid from sessions where lease is not null and (valid<=? or expires<=?)',(now(),now())).fetchall():
+   self.event('expired',x['uid'],'会话超时')
+  self.exec('''update sessions set valid=0,lease=null,share_targets=0 where lease is not null and
    (valid<=? or expires<=? or uid in (select id from members where enabled=0 or
      (expires_at>0 and expires_at<=?) or (quota_bytes>0 and upload_bytes+download_bytes>=quota_bytes)))''',(now(),now(),now()))
   if invalid:await self.stats('kick',invalid)
@@ -236,7 +245,8 @@ class Service:
   while True:
    try:
     async with self.lock:await self.poll()
-    if i%60==0:self.exec('delete from sessions where expires<=?',(now(),))
+    if i%60==0:
+     self.exec('delete from sessions where expires<=?',(now(),));self.purge()
     i+=1
    except Exception as e:
     LOG.warning('accounting unavailable %s',type(e).__name__)
@@ -246,7 +256,7 @@ class Service:
       if clients:await self.stats('kick',list(clients))
    await asyncio.sleep(1)
  def apps(self):
-  publicapp=web.Application(client_max_size=8192,middlewares=[errors]);local=web.Application(client_max_size=8192,middlewares=[errors])
+  publicapp=web.Application(client_max_size=2*1024*1024,middlewares=[errors]);local=web.Application(client_max_size=8192,middlewares=[errors])
   for op in ('login','register','admin/login'):publicapp.router.add_post(API+'/'+op,self.auth)
   publicapp.router.add_get(API+'/me',self.client)
   async def open_stream(r):return await stream(self,r)
@@ -256,9 +266,15 @@ class Service:
   for op in ('connect','disconnect','logout'):publicapp.router.add_post(API+'/'+op,self.client)
   publicapp.router.add_get(API+'/admin/users',self.panel)
   for op in ('logout','password','users/{uid:[0-9]{1,12}}'):publicapp.router.add_post(API+'/admin/'+op,self.panel)
+  publicapp.router.add_get(API+'/admin/logs',self.manage)
+  publicapp.router.add_post(API+'/admin/servers',self.manage)
+  publicapp.router.add_post(API+'/admin/servers/{node:[1-9][0-9]{0,9}}',self.manage)
+  publicapp.router.add_post(API+'/node/{op:enroll|authenticate|report}',self.node_api)
+  publicapp.router.add_post(API+'/targets',self.targets)
   local.router.add_post('/authenticate',self.tunnel)
   async def static(r):
    rel=r.path[len(PREFIX):]
+   if rel=='/node/bootstrap.pyz':return web.Response(body=installer_archive(),content_type='application/octet-stream')
    if rel in ('/update/stable.json','/update/pilot-2.2.1.json'):
     meta=BASE/'dist'/('stable.json' if rel=='/update/stable.json' else 'pilot-2.2.1.json')
     if not meta.is_file():raise web.HTTPNotFound()

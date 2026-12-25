@@ -15,7 +15,6 @@ namespace PcLink
     {
         const int MaxDatagram = 65507;
         const string BatchProtocol = "sitsike.batch.v1";
-        static readonly Uri Endpoint = new Uri(Deployment.SocketUrl);
         readonly WebSocket stream;
         readonly UdpClient udp;
         readonly Timer timer;
@@ -65,14 +64,14 @@ namespace PcLink
             }
         }
 
-        internal static async Task<TcpRelay> Open(string auth, CancellationToken cancel)
+        internal static async Task<TcpRelay> Open(string auth, CancellationToken cancel, string host=null)
         {
             cancel.ThrowIfCancellationRequested();
             if (auth == null || auth.Length != 43 ||
                 !System.Text.RegularExpressions.Regex.IsMatch(auth, @"\A[A-Za-z0-9_-]{43}\z"))
                 throw new InvalidOperationException("备用线路授权无效，请重新连接。");
 
-            Deployment.RequireConfigured();
+            var endpoint=Deployment.StreamEndpoint(host??Deployment.Host);
             ClientWebSocket ws = null;
             TcpRelay relay = null;
             try
@@ -91,7 +90,7 @@ namespace PcLink
                     timeout.CancelAfter(TimeSpan.FromSeconds(12));
                     try
                     {
-                        await ws.ConnectAsync(Endpoint, timeout.Token).ConfigureAwait(false);
+                        await ws.ConnectAsync(endpoint, timeout.Token).ConfigureAwait(false);
                         timeout.Token.ThrowIfCancellationRequested();
                     }
                     catch (Exception)

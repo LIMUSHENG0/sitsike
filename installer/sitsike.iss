@@ -1,6 +1,6 @@
-﻿; sitsike-oss 2.2.2 - Inno Setup 6. UTF-8 BOM.
+﻿; sitsike-oss 2.3.0 - Inno Setup 6. UTF-8 BOM.
 #define ProductName "sitsike-oss"
-#define ProductVersion "2.2.2"
+#define ProductVersion "2.3.0"
 #define ClientMutex "Local\sitsikeOpenDesktopSingle_v2"
 
 [Setup]
@@ -72,9 +72,9 @@ StatusRunProgram=正在完成安装…
 StatusRollback=正在撤销更改…
 WizardUninstalling=正在卸载
 StatusUninstalling=正在卸载 %1…
-WelcomeLabel1=安装 sitsike-oss 2.2.2 开源版
+WelcomeLabel1=安装 sitsike-oss 2.3.0 开源版
 WelcomeLabel2=服务地址由构建者配置。请使用该服务的账号登录，或注册并等待管理员开通。%n%n如果电脑正在使用其他代理，选择本地代理即可保留现有系统设置。%n%n本次安装只对当前 Windows 账户生效。
-FinishedHeadingLabel=sitsike-oss 2.2.2 开源版已安装
+FinishedHeadingLabel=sitsike-oss 2.3.0 开源版已安装
 FinishedLabel=可从“开始”菜单打开 sitsike-oss。关闭窗口后，双击任务栏右侧的托盘图标可恢复窗口。
 FinishedLabelNoIcons=点击“完成”结束安装。
 SetupAppRunningError=sitsike-oss 正在运行。%n%n请右键点击任务栏右侧的 sitsike-oss 托盘图标，选择“退出”。等待连接断开后，点击“确定”继续安装。
@@ -110,6 +110,7 @@ Type: files; Name: "{app}\.sitsike-oss-desktop.sha256"
 ; Only known settings. Leave any WinINET recovery record or unknown user file intact.
 Type: files; Name: "{localappdata}\sitsike-oss\State\session.bin"
 Type: files; Name: "{localappdata}\sitsike-oss\State\routing.json"
+Type: files; Name: "{localappdata}\sitsike-oss\State\privacy-consent.txt"
 Type: dirifempty; Name: "{localappdata}\sitsike-oss\State"
 Type: dirifempty; Name: "{localappdata}\sitsike-oss"
 

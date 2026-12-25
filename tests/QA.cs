@@ -15,6 +15,14 @@ namespace PcLink{
    var dir=Path.GetFullPath("tests/state-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(dir);
    var s=new Session(dir);
    try{
+    if(args.Length>0){
+      if(!new[]{"live","fallback","tray"}.Contains(args[0]))return 64;
+      if(!args.Contains("--accept-terms")){
+        Console.Error.WriteLine("Read the service and privacy terms in the client before passing --accept-terms to run a live test.");
+        return 64;
+      }
+      s.AcceptTerms();
+    }
     if(args.Length>0 && args[0]=="tray"){
      var ui=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
      var shell=new Shell(s);int result=1;
@@ -106,18 +114,86 @@ namespace PcLink{
      Console.WriteLine("render "+n);
     };
     frame("login");var t=typeof(Shell);
+    var check=(CheckBox)t.GetField("agreement",flags).GetValue(win);
+    var submit=(Button)t.GetField("submit",flags).GetValue(win);
+    if(check.IsChecked!=false||submit.IsEnabled||s.TermsAccepted)throw new Exception("login default consent");
+    t.GetMethod("Act",flags).Invoke(win,new object[]{"login"});
+    if(s.TermsAccepted)throw new Exception("event must not bypass consent");
+    t.GetMethod("OpenTerms",flags).Invoke(win,null);frame("terms");
+    t.GetMethod("DismissTerms",flags).Invoke(win,null);
+    if(check.IsChecked!=false||submit.IsEnabled)throw new Exception("reading terms should not consent");
+    check.IsChecked=true;
+    if(!submit.IsEnabled)throw new Exception("login consent not applied");
     t.GetMethod("Switch",flags).Invoke(win,new object[]{true});frame("register");
-    var a=new Account{username="demo-user",enabled=true,status="active",quota_bytes=100000000000L,used_bytes=35620000000L,expires_at=(long)(DateTime.UtcNow.AddDays(28)-new DateTime(1970,1,1)).TotalSeconds};
+    check=(CheckBox)t.GetField("agreement",flags).GetValue(win);
+    submit=(Button)t.GetField("submit",flags).GetValue(win);
+    if(check.IsChecked!=false||submit.IsEnabled)throw new Exception("registration default consent");
+    Console.WriteLine("PASS login and registration require separate explicit consent");
+    t.GetMethod("Switch",flags).Invoke(win,new object[]{false});
+    var bearer=typeof(Session).GetField("bearer",flags);
+    bearer.SetValue(s,"demo-remembered");
+    t.GetMethod("Go",flags).Invoke(win,new object[]{0});frame("restore-terms");
+    var noResume=(Task)t.GetMethod("Act",flags).Invoke(win,new object[]{"autoResume"});
+    if(!noResume.IsCompleted||s.TermsAccepted||s.Me!=null)throw new Exception("unconfirmed restore must stay offline");
+    bearer.SetValue(s,null);
+    Console.WriteLine("PASS unconfirmed remembered session stays offline");
+    if(Session.ParseTarget("accepted //shop.example.com:443 [http -> proxy]")!="shop.example.com:443"||
+       Session.ParseTarget("accepted http://shop.example.com:80/shop?something [http -> proxy]")!="shop.example.com:80"||
+       Session.ParseTarget("accepted tcp:shop.example.com:443 [http -> proxy]")!="shop.example.com:443"||
+       Session.ParseTarget("accepted tcp:127.0.0.1:443 [http -> proxy]")!=null||
+       Session.ParseTarget("accepted tcp:shop.example.com:443 [http -> direct]")!=null||
+       Session.ParseTarget("accepted tcp:shop.example.com/path:443 [http -> proxy]")!=null)
+        throw new Exception("Target privacy filter");
+    Console.WriteLine("PASS target log filtering");
+    var a=new Account{username="demo-user",server_name="演示 · 北美",download_mbps=80,upload_mbps=20,enabled=true,status="active",quota_bytes=100000000000L,used_bytes=35620000000L,expires_at=(long)(DateTime.UtcNow.AddDays(28)-new DateTime(1970,1,1)).TotalSeconds};
     typeof(Session).GetProperty("Me",flags).SetValue(s,a,null);
     Action<int> nav=n=>t.GetMethod("Go",flags).Invoke(win,new object[]{n});
+    s.Apply(new Preferences{Access="local",Mode="smart"});
     nav(0);frame("overview");nav(1);frame("proxy");nav(2);frame("smart");
+    Func<DependencyObject,string,Button> findButton=null;
+    findButton=delegate(DependencyObject root,string label){
+     var btn=root as Button;
+     if(btn!=null&&(System.Windows.Automation.AutomationProperties.GetName(btn)==label||btn.Content as string==label))return btn;
+     for(int i=0;i<VisualTreeHelper.GetChildrenCount(root);i++){
+      var b=findButton(VisualTreeHelper.GetChild(root,i),label);
+      if(b!=null)return b;
+     }
+     return null;
+    };
+    Func<string,Button> lookup=delegate(string label){
+     var b=findButton((DependencyObject)win.Content,label);
+     if(b==null)throw new Exception("button missing: "+label);
+     return b;
+    };
+    Action<string> press=delegate(string label){
+     var btn=lookup(label);
+     if(!btn.IsEnabled)throw new Exception("button disabled: "+label);
+     btn.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    };
+    press("全局代理");frame("global-choice");
+    if(lookup("保存设置").IsEnabled||s.Prefs.Access!="local"||s.Prefs.Mode!="smart")throw new Exception("ambiguous scope accepted");
+    press("仅本地端口");frame("global-local");press("保存设置");
+    var saved=Preferences.Load(dir);
+    if(saved.Access!="local"||saved.Mode!="global")throw new Exception("local scope lost");
+    nav(0);frame("local-overview");press("切至系统全局");
+    saved=Preferences.Load(dir);
+    if(saved.Access!="system"||saved.Mode!="global"||s.Connected)throw new Exception("system/global preset not applied");
+    nav(2);frame("global");
+    press("TUN 全局");frame("global-tun");press("保存设置");saved=Preferences.Load(dir);
+    if(saved.Access!="tun"||saved.Mode!="global"||s.Connected)throw new Exception("TUN preset failed");
+    Console.WriteLine("PASS explicit local/system/TUN scopes persisted without connecting");
     s.Apply(new Preferences{Access="local",Mode="custom",Direct="example.cn\r\n192.168.0.0/16",Proxy="example.org\r\nexample.com"});
     nav(2);frame("rules");nav(3);frame("preferences");
+    if(s.ShareTargets)throw new Exception("optional logging should default off");
+    press("共享连接目标");if(!s.ShareTargets)throw new Exception("optional logging not enabled");
+    press("共享连接目标");if(s.ShareTargets)throw new Exception("optional logging not disabled");
+    Console.WriteLine("PASS target sharing opt in/out");
+    nav(3);
     var overlay=new Grid{Background=new SolidColorBrush(Color.FromArgb(175,6,12,25))};
     var host=(Grid)t.GetField("host",flags).GetValue(win);
     t.GetField("updateOverlay",flags).SetValue(win,overlay);
     host.Children.Add(overlay);
-    t.GetField("offered",flags).SetValue(win,new UpdateInfo("2.2.3","演示更新\n优化网络连接体验，改善后台下载提示。","",38333215L,new byte[]{0}));
+    t.GetField("offered",flags).SetValue(win,new UpdateInfo("2.3.1","演示更新\n优化网络连接体验，改善后台下载提示。","",38333215L,new byte[]{0}));
     t.GetMethod("RefreshUpdateUI",flags).Invoke(win,null);frame("update-preview");
     t.GetField("downloading",flags).SetValue(win,true);t.GetField("downloadPercent",flags).SetValue(win,56);
     t.GetField("updateOperation",flags).SetValue(win,new System.Threading.CancellationTokenSource());
@@ -130,7 +206,7 @@ namespace PcLink{
     typeof(Session).GetProperty("Me",flags).SetValue(s,null,null);nav(0);frame("logout");
     return 0;
    }catch(Exception ex){Console.WriteLine(ex.GetBaseException().GetType().Name+" "+ex.GetBaseException().Message+" "+ex.GetBaseException().StackTrace.Substring(0,Math.Min(550,ex.GetBaseException().StackTrace.Length)));return 2;}
-   finally{s.Shutdown();string prefs=Path.Combine(dir,"routing.json");if(File.Exists(prefs))File.Delete(prefs);if(Directory.GetFiles(dir).Length==0)Directory.Delete(dir);}
+   finally{s.Shutdown();foreach(string name in new[]{"routing.json","privacy-consent.txt"}){string prefs=Path.Combine(dir,name);if(File.Exists(prefs))File.Delete(prefs);}if(Directory.GetFiles(dir).Length==0)Directory.Delete(dir);}
   }
  }
 }

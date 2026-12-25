@@ -206,7 +206,7 @@ namespace PcLink
             if (ips.Length > 0) rules.Add(new { type="field", ip=ips, outboundTag=tag });
         }
 
-        internal static object Config(Reply z, Preferences prefs, int httpPort, int socksPort, int probePort, int relayPort=0)
+        internal static object Config(Reply z, Preferences prefs, int httpPort, int socksPort, int probePort, int relayPort=0, bool shareTargets=false, int up=0, int down=0)
         {
             prefs.Validate();
             if(relayPort<0 || relayPort>65535)throw new ArgumentException("TCP 转接端口无效。");
@@ -234,7 +234,7 @@ namespace PcLink
             var fallback = prefs.Mode == "custom" && !prefs.DefaultProxy ? "direct" : "proxy";
             rules.Add(new { type="field", network="tcp,udp", outboundTag=fallback });
             return new {
-                log = new { loglevel="none" },
+                log = shareTargets ? (object)new { loglevel="warning",access="" } : new { loglevel="none",access="none" },
                 // AsIs uses the client-provided hostname or IP without a local DNS lookup per rule.
                 routing = new { domainStrategy="AsIs", rules=rules },
                 inbounds = new object[] {
@@ -248,7 +248,7 @@ namespace PcLink
                     new { tag="proxy",protocol="hysteria",settings=new {address=relayPort==0?z.address:"127.0.0.1",port=relayPort==0?z.port:relayPort,version=2},
                         streamSettings=new {network="hysteria",security="tls",tlsSettings=new{serverName=z.sni},
                          hysteriaSettings=new{version=2,auth=z.auth},
-                         finalmask=new {udp=new object[0],quicParams=relayPort==0?(object)new{congestion="brutal",brutalUp="100mbps",brutalDown="100mbps"}:new{congestion="brutal",brutalUp="4mbps",brutalDown="4mbps"}}} },
+                         finalmask=new {udp=new object[0],quicParams=relayPort==0?(object)new{congestion="brutal",brutalUp="100mbps",brutalDown="100mbps"}:new{congestion="brutal",brutalUp=(up>0?Math.Min(100,up):4)+"mbps",brutalDown=(down>0?Math.Min(100,down):4)+"mbps"}}} },
                     new { tag="direct",protocol="freedom",settings=new{} }
                 }
             };

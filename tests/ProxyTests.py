@@ -54,6 +54,16 @@ code=before[0]+r'''
         WinInet.State=new Settings{Flags=1,Server="",Bypass="*.work.example;localhost",Pac=""};
         p.Enable(44444);Require(WinInet.State.Bypass=="*.work.example;localhost","preserve existing bypass list");
         p.Restore();
+        var stale=new Settings{Flags=1,Server="",Bypass="*;*.work.example;localhost",Pac=""};
+        WinInet.State=stale;
+        p.Enable(44444,true,true);
+        Require(!WinInet.State.Bypass.Contains("example") && !WinInet.State.Bypass.StartsWith("*;") &&
+                WinInet.State.Bypass.Contains("192.168.*"),"global ignores old exceptions, retains LAN");
+        p.Restore();Require(WinInet.State.Same(stale),"global restores original exclusions");
+        p.Enable(44444,false,true);
+        Require(WinInet.State.Bypass=="","strict global with LAN disabled");
+        new SystemProxy(dir).Restore();
+        Require(WinInet.State.Same(stale),"global recovery after restart");
     }
   }
 }

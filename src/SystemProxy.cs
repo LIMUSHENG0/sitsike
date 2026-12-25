@@ -33,12 +33,14 @@ namespace PcLink
                        Bypass == other.Bypass && Pac == other.Pac;
             }
 
-            internal Settings Local(int port,bool bypassLan)
+            internal Settings Local(int port,bool bypassLan,bool global)
             {
                 string addr = "127.0.0.1:" + port.ToString(CultureInfo.InvariantCulture);
                 return new Settings {
                     Flags = Direct | Manual, Server = "http=" + addr + ";https=" + addr,
-                    Bypass = bypassLan ? BuildBypass(Bypass) : Bypass, Pac = Pac
+                    // Global applies only the explicit LAN choice, not a previous proxy's exceptions.
+                    Bypass = global ? (bypassLan ? BuildBypass("") : "") :
+                             (bypassLan ? BuildBypass(Bypass) : Bypass), Pac = Pac
                 };
             }
         }
@@ -102,7 +104,7 @@ namespace PcLink
             }
         }
 
-        internal void Enable(int port,bool bypassLan=true)
+        internal void Enable(int port,bool bypassLan=true,bool global=false)
         {
             if (port < 1 || port > 65535) throw new ArgumentOutOfRangeException("port");
             lock (Gate)
@@ -114,7 +116,7 @@ namespace PcLink
                 {
                     if (current.Same(previous.Applied))
                     {
-                        if (current.Same(previous.Before.Local(port,bypassLan))) return;
+                        if (current.Same(previous.Before.Local(port,bypassLan,global))) return;
                         throw new InvalidOperationException("请先断开当前连接，再更换本地代理端口。");
                     }
                     // A previous process exited before applying, or an external change won.
@@ -129,7 +131,7 @@ namespace PcLink
                 if ((current.Flags & ~(Direct | Manual | AutoDetect)) != 0 ||
                     ((current.Flags & Manual) != 0 && String.IsNullOrWhiteSpace(current.Server)))
                     throw new InvalidOperationException("当前系统代理配置无法完整还原，未更改系统设置。");
-                var lease = new Lease { Before = current, Applied = current.Local(port,bypassLan) };
+                var lease = new Lease { Before = current, Applied = current.Local(port,bypassLan,global) };
                 if (current.Same(lease.Applied))
                     throw new InvalidOperationException("该端口已被原系统代理使用，请更换本地端口。");
 

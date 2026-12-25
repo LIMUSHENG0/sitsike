@@ -14,7 +14,7 @@ using System.Windows;
 
 [assembly: System.Reflection.AssemblyTitle("sitsike OSS")]
 [assembly: System.Reflection.AssemblyProduct("sitsike OSS")]
-[assembly: System.Reflection.AssemblyVersion("2.2.2.0")]
+[assembly: System.Reflection.AssemblyVersion("2.3.0.0")]
 
 namespace PcLink
 {
@@ -22,6 +22,11 @@ namespace PcLink
     {
         public string username {get;set;}
         public string status {get;set;}
+        public bool share_targets {get;set;}
+        public string server_name {get;set;}
+        public int server_id {get;set;}
+        public int download_mbps {get;set;}
+        public int upload_mbps {get;set;}
         public bool enabled {get;set;}
         public long expires_at {get;set;}
         public long used_bytes {get;set;}
@@ -42,7 +47,7 @@ namespace PcLink
         public string sni {get;set;}
         public int port {get;set;}
     }
-    internal sealed class Session
+    internal sealed partial class Session
     {
         static readonly string Origin=Deployment.BaseUrl+"api/";
         readonly HttpClient http;
@@ -72,6 +77,7 @@ namespace PcLink
         internal int HttpPort {get;private set;}
         internal int SocksPort {get;private set;}
         int probe;
+        string currentAddress;
         Tun tun;
         internal bool Existing {get{return proxy.HasExistingProxy();}}
         internal void Apply(Preferences p){
@@ -97,7 +103,7 @@ namespace PcLink
             http=new HttpClient(new HttpClientHandler{UseProxy=false,UseCookies=false,AllowAutoRedirect=false});
             http.Timeout=TimeSpan.FromSeconds(25);
             http.MaxResponseContentBufferSize=32768;
-            http.DefaultRequestHeaders.UserAgent.ParseAdd("sitsike/2.2");
+            http.DefaultRequestHeaders.UserAgent.ParseAdd("sitsike/2.3");
             sessionFile=Path.Combine(dir,"session.bin");
             if(File.Exists(sessionFile))
             {
@@ -107,6 +113,7 @@ namespace PcLink
         }
         void Forget()
         {
+            localConsent=null;
             bearer=null;
             Me=null;
             File.Delete(sessionFile);
@@ -140,8 +147,10 @@ namespace PcLink
         }
         async Task Sign(string op,string user,string password,bool remember)
         {
-            var reply=await Send(op,new{username=user,password=password},false);
+            if(!TermsAccepted)throw new InvalidOperationException("请先阅读并同意服务与隐私条款。");
+            var reply=await Send(op,new{username=user,password=password,terms=TermsVersion,client_version="2.3.0"},false);
             Forget();
+            reply.account.share_targets=false;
             bearer=reply.token;
             Me=reply.account;
             if(remember)
@@ -158,8 +167,10 @@ namespace PcLink
             {
                 var z=await Send("me",null,true);
                 Me=z.account;
+                Me.share_targets=localConsent==true;
                 if(Connected && (!z.lease_active || Me.status!="active" || !Healthy()))await Disconnect();
                 lastGood=DateTime.UtcNow;
+                await FlushTargets();
             }
             catch
             {
@@ -187,12 +198,11 @@ namespace PcLink
         }
         int Launch(Reply z, int relayPort, CancellationToken cancel)
         {
-            if(z.address!=Deployment.ServerIPv4 || z.port!=Deployment.UdpPort || z.sni!=Deployment.Host || String.IsNullOrEmpty(z.auth))
-                throw new InvalidOperationException("线路参数不匹配，请使用最新客户端。");
+
             int port=HttpPort=Pick(Prefs.LocalPort);
             SocksPort=Pick(0,port);
             probe=Pick(0,port,SocksPort);
-            var config=Routes.Config(z,Prefs,port,SocksPort,probe,relayPort);
+            var config=Routes.Config(z,Prefs,port,SocksPort,probe,relayPort,ShareTargets,Me.upload_mbps,Me.download_mbps);
 #if SITS_TEST
             if(relayPort==0 && TestUdpSink>0){
                 var fake=new Reply{address="127.0.0.1",port=TestUdpSink,sni=z.sni,auth=z.auth};
@@ -231,6 +241,7 @@ namespace PcLink
                     }
                 };
                 p.EnableRaisingEvents=true;
+                if(ShareTargets)p.OutputDataReceived+=OnTarget;
                 p.BeginErrorReadLine();p.BeginOutputReadLine();
                 var configBytes=Encoding.UTF8.GetBytes(new JavaScriptSerializer{MaxJsonLength=1024*1024}.Serialize(config));
                 p.StandardInput.BaseStream.Write(configBytes,0,configBytes.Length);
@@ -245,12 +256,12 @@ namespace PcLink
             }
             throw new InvalidOperationException("连接组件启动失败，请确认安装完整。");
         }
-        static async Task<bool> Observe(int port,bool second,CancellationToken stop)
+        static async Task<bool> Observe(int port,bool second,CancellationToken stop,string expected)
         {
             using(var h=new HttpClient(new HttpClientHandler{UseProxy=true,Proxy=new WebProxy("http://127.0.0.1:"+port),AllowAutoRedirect=false,UseCookies=false}))
             {
                 h.MaxResponseContentBufferSize=16384;
-                h.DefaultRequestHeaders.UserAgent.ParseAdd("sitsike/2.2");
+                h.DefaultRequestHeaders.UserAgent.ParseAdd("sitsike/2.3");
                 try
                 {
                     if(second)await Task.Delay(1200,stop);
@@ -258,8 +269,8 @@ namespace PcLink
                     {
                         if(!r.IsSuccessStatusCode)return false;
                         string text=await r.Content.ReadAsStringAsync();
-                        return second ? text.Trim()==Deployment.ExitIPv4 :
-                            ("\n"+text.Replace("\r","")+"\n").Contains("\nip="+Deployment.ExitIPv4+"\n");
+                        return second ? text.Trim()==expected :
+                            ("\n"+text.Replace("\r","")+"\n").Contains("\nip="+expected+"\n");
                     }
                 }
                 catch(HttpRequestException){}
@@ -267,11 +278,12 @@ namespace PcLink
                 return false;
             }
         }
-        internal static async Task<bool> VerifyExit(int port, int seconds=10, CancellationToken stop=default(CancellationToken)){
+        internal static async Task<bool> VerifyExit(int port, int seconds=10, CancellationToken stop=default(CancellationToken),string expected=null){
+            if(expected==null)expected=Deployment.ExitIPv4;
             using(var time=CancellationTokenSource.CreateLinkedTokenSource(stop)){
                 time.CancelAfter(TimeSpan.FromSeconds(seconds));
-                var a=Observe(port,false,time.Token);
-                var b=Observe(port,true,time.Token);
+                var a=Observe(port,false,time.Token,expected);
+                var b=Observe(port,true,time.Token,expected);
                 var first=await Task.WhenAny(a,b);
                 bool ok=await first;
                 if(ok)time.Cancel();
@@ -291,15 +303,23 @@ namespace PcLink
             }
         }
         async Task<int> Establish(CancellationToken cancel){
-            var z=await Send("connect",new{},true);
-            Me=z.account;
+            if(!TermsAccepted)throw new InvalidOperationException("请先阅读并同意服务与隐私条款。");
+            var z=await Send("connect",new{client_version="2.3.0",terms=TermsVersion,share_targets=localConsent??false},true);
             Exception failure;
             try
             {
-                if(!Prefs.TcpOnly){
+                if(z.account==null || !Deployment.AcceptNode(z.account.server_id,z.sni,z.address,z.port)
+                    || String.IsNullOrEmpty(z.auth) || !System.Text.RegularExpressions.Regex.IsMatch(z.auth,@"\A[A-Za-z0-9_-]{43}\z"))
+                    throw new InvalidOperationException("分配的线路参数无效，请联系管理员。");
+                Me=z.account;
+                Me.share_targets=Me.share_targets && localConsent==true;
+                currentAddress=z.address;
+                var expected=Me.server_id>1 ? currentAddress : Deployment.ExitIPv4;
+                bool limited=Me.download_mbps>0 || Me.upload_mbps>0;
+                if(!Prefs.TcpOnly && !limited){
                     Stage("验证 UDP…");
                     int primary=await Task.Run(()=>Launch(z,0,cancel));
-                    if(await VerifyExit(probe,7,cancel) && Connected){
+                    if(await VerifyExit(probe,7,cancel,expected) && Connected){
                         lastGood=DateTime.UtcNow;
                         return primary;
                     }
@@ -308,9 +328,9 @@ namespace PcLink
                     Shutdown();
                 }
                 cancel.ThrowIfCancellationRequested();
-                Stage(Prefs.TcpOnly?"连接 TCP…":"正在切换 TCP…");
+                Stage(limited?"连接限速线路…":Prefs.TcpOnly?"连接 TCP…":"正在切换 TCP…");
                 try{
-                    var channel=await TcpRelay.Open(z.auth,cancel);
+                    var channel=await TcpRelay.Open(z.auth,cancel,z.sni);
                     lock(gate){
                         if(cancel.IsCancellationRequested){channel.Dispose();cancel.ThrowIfCancellationRequested();}
                         relay=channel;
@@ -320,12 +340,12 @@ namespace PcLink
                     throw new InvalidOperationException("TCP 备用线路连接超时，请检查网络或稍后重试。");
                 }catch(Exception){
                     cancel.ThrowIfCancellationRequested();
-                    throw new InvalidOperationException((Prefs.TcpOnly?"":"UDP 未通过验证。")+"TCP 握手失败，请检查网络是否允许 "+Deployment.Host+" 的 HTTPS "+Deployment.HttpsPort+" 和 WebSocket。");
+                    throw new InvalidOperationException((Prefs.TcpOnly||limited?"":"UDP 未通过验证。")+"TCP 握手失败，请检查网络是否允许 "+z.sni+" 的 HTTPS "+Deployment.HttpsPort+" 和 WebSocket。");
                 }
                 Stage("验证 TCP…");
                 var link=relay;
                 int port=await Task.Run(()=>Launch(z,link.Port,cancel));
-                if(!await VerifyExit(probe,14,cancel) || !Connected || !link.Running)
+                if(!await VerifyExit(probe,14,cancel,expected) || !Connected || !link.Running)
                     throw new InvalidOperationException("TCP 通道已建立，但未确认指定出口。请检查电脑时间、证书和网络后重试。");
                 lastGood=DateTime.UtcNow;
                 return port;
@@ -348,10 +368,10 @@ namespace PcLink
                 {
                     if(!Connected)throw new InvalidOperationException("线路已断开，请重试。");
                     if(Prefs.Access!="local" && Existing)throw new InvalidOperationException(conflict);
-                    if(Prefs.Access=="system")proxy.Enable(port,Prefs.BypassLan);
+                    if(Prefs.Access=="system")proxy.Enable(port,Prefs.BypassLan,Prefs.Mode=="global");
                     if(Prefs.Access=="tun")tun=new Tun();
                 }
-                if(Prefs.Access=="tun")await tun.Start(SocksPort,Deployment.ServerIPv4,Prefs.BypassLan,Prefs.Mode=="smart");
+                if(Prefs.Access=="tun")await tun.Start(SocksPort,currentAddress,Prefs.BypassLan,Prefs.Mode=="smart");
                 if(!Healthy())throw new InvalidOperationException("连接已中断，请重试。");
                 return;
             }
@@ -363,7 +383,7 @@ namespace PcLink
         {
             Process p;
             TcpRelay closed;
-            lock(gate){p=core;core=null;closed=relay;relay=null;}
+            lock(gate){p=core;core=null;closed=relay;relay=null;shared.Clear();}
             try{
                 if(closed!=null)closed.Dispose();
                 try{if(tun!=null)tun.Dispose();}
@@ -382,6 +402,7 @@ namespace PcLink
         }
         internal async Task Disconnect()
         {
+            if(Connected && ShareTargets)await FlushTargets();
             Shutdown();
             if(Remembered)try{await Send("disconnect",new{},true);}
             catch{throw new InvalidOperationException("本地连接已关闭，未收到服务器确认。");}

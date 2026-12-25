@@ -26,10 +26,10 @@ namespace PcLink
 
   Grid UpdateRow(){
    updateSummary=T("",12,Gray);
-   updateButton=Btn("检查更新",36,"#316BD8",Ink);
+   updateButton=Primary("检查更新",37);
    updateButton.Click+=delegate{OpenUpdates();};
-   var label=Row(Icon("\uE895",15,Blue),Sp(T("在线更新",14,Ink,true),7));
-   return Split(Col(label,Sp(updateSummary,0,5)),updateButton,false,12);
+   var label=T("在线更新",14,Ink,true);
+   return Split(Row(IconTile("\uE895",Blue,Pale,37),Sp(Col(label,Sp(updateSummary,0,4)),14)),updateButton,false,12);
   }
 
   void UpdateTick(){
@@ -43,6 +43,7 @@ namespace PcLink
   }
 
   void OpenUpdates(){
+   if(termsOverlay!=null)return;
    if(!Updater.Enabled){Notify(UpdateStatus(),true);return;}
    if(done||exiting||updateInstalling||preview)return;
    Reveal();
@@ -181,13 +182,18 @@ namespace PcLink
   }
 
   void PaintProgress(){
-   if(progressFill!=null)progressFill.Width=416*downloadPercent/100d;
+   if(progressFill!=null){
+    double size=416*downloadPercent/100d;
+    if(!preview&&Motion&&progressFill.IsVisible&&progressFill.ActualWidth>0)
+     progressFill.BeginAnimation(WidthProperty,Ease(size,150));
+    else progressFill.Width=size;
+   }
    if(progressLabel!=null)progressLabel.Text=UpdateStatus();
    if(updateSummary!=null)updateSummary.Text=UpdateStatus();
   }
 
   Button UpdateAction(string title,Action action,bool primary=false){
-   var b=Btn(title,38,primary?"#396FF6":"#223554",primary?Ink:"#CEE0FF");
+   var b=primary?Primary(title,39):Btn(title,39,Select,Blue,11);
    b.Click+=delegate{action();};
    return b;
   }
@@ -203,20 +209,21 @@ namespace PcLink
    progressFill=null;progressLabel=null;
    updateOverlay.Children.Clear();
    var actions=Row();actions.HorizontalAlignment=HorizontalAlignment.Right;
-   var head=Row(Img("mark",42),Sp(Col(T("软件更新",19,Ink,true),Sp(T("当前版本   sitsike "+LocalVersion+"  ·  开源版",12,Gray),0,3)),13));
-   var body=Col(head,Sp(Rule(),0,20,0,17));
+   var head=Row(Img("mark",44),Sp(Col(T("软件更新",18,Ink,true),Sp(T("当前版本   sitsike "+LocalVersion,12,Gray),0,3)),14));
+   var body=Col(head,Sp(Rule(),0,19,0,16));
    if(offered!=null&&(updateOperation==null||downloading)){
-    body.Children.Add(T("sitsike "+offered.Version+"    ·    "+Amount(offered.Size),16,Blue,true));
+    var trackVersion=Split(Row(Chip("新版",Violet,"#F0EAFF"),Sp(Latin("sitsike  "+offered.Version,20,Ink,true),11)),Chip(Amount(offered.Size)));
+    body.Children.Add(trackVersion);
     if(!String.IsNullOrWhiteSpace(offered.Notes)){
-     var notes=T(offered.Notes,13,"#CDDBF3");notes.LineHeight=22;
+     var notes=T(offered.Notes,13,Gray);notes.LineHeight=22;
      var scroll=new ScrollViewer{Content=notes,MaxHeight=170,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled};
-     body.Children.Add(Sp(scroll,0,9,0,10));
+     body.Children.Add(Sp(Box(scroll,Pale,12,13,null),0,14,0,12));
     }
    }
    if(downloading){
-    progressFill=Box(null,"#5CE2D0",4,0,null);
-    progressFill.Height=6;progressFill.HorizontalAlignment=HorizontalAlignment.Left;
-    var track=Box(progressFill,"#263655",4,0,null);track.Width=416;
+    progressFill=Box(null,Blue,5,0,null);progressFill.Background=Grad("#2675FD","#7555EC");
+    progressFill.Height=7;progressFill.HorizontalAlignment=HorizontalAlignment.Left;
+    var track=Box(progressFill,"#E3EAFB",5,0,null);track.Width=416;
     body.Children.Add(Sp(track,0,8,0,6));
    }
    if(offered==null||installer!=null||updateOperation!=null||updateError!=null||updateInstalling){
@@ -248,8 +255,9 @@ namespace PcLink
     }
     body.Children.Add(Sp(actions,0,22));
    }
-   var panel=Box(body,Surface,20,26,"#33496C");panel.Width=470;panel.VerticalAlignment=VerticalAlignment.Center;
+   var panel=Box(body,Surface,22,26,Line);panel.Width=470;panel.VerticalAlignment=VerticalAlignment.Center;
    updateOverlay.Children.Add(panel);
+   AnimatePage(panel);
    PaintProgress();
   }
  }

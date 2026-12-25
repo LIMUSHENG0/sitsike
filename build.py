@@ -1,4 +1,4 @@
-"""Build sitsike 2.2 for Windows x64 with Python 3.9+, .NET Framework 4.8 and Inno Setup 6."""
+"""Build sitsike 2.3 for Windows x64 with Python 3.9+, .NET Framework 4.8 and Inno Setup 6."""
 import argparse
 import hashlib
 import json

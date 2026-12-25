@@ -38,7 +38,7 @@ namespace PcLink
 
         static bool ValidHost(string host)
         {
-            return host.Length <= 253 && !host.EndsWith(".invalid", StringComparison.Ordinal)
+            return !String.IsNullOrWhiteSpace(host) && host.Length <= 253 && !host.EndsWith(".invalid", StringComparison.Ordinal)
                 && !host.EndsWith(".localhost", StringComparison.Ordinal)
                 && !Regex.IsMatch(host, @"\.\d+\z")
                 && Regex.IsMatch(host, @"\A(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\z");
@@ -57,6 +57,22 @@ namespace PcLink
                 && !(a[0] == 192 && (a[1] == 168 || (a[1] == 0 && (a[2] == 0 || a[2] == 2))))
                 && !(a[0] == 198 && (a[1] == 18 || a[1] == 19 || (a[1] == 51 && a[2] == 100)))
                 && !(a[0] == 203 && a[1] == 0 && a[2] == 113);
+        }
+
+        // Trust only the authenticated control service. A node receives a short-lived
+        // connection grant, never a user's password, session or updater traffic.
+        internal static bool AcceptNode(int id, string host, string address, int port)
+        {
+            if (!IsConfigured || id < 0) return false;
+            if (id <= 1) return host == Host && address == ServerIPv4 && port == UdpPort;
+            return ValidHost(host) && PublicIPv4(address) && port >= 1024 && port <= 65535;
+        }
+
+        internal static Uri StreamEndpoint(string host)
+        {
+            RequireConfigured();
+            if (!ValidHost(host)) throw new InvalidOperationException("服务域名格式无效。");
+            return new UriBuilder("wss", host, HttpsPort, "/yunqiao/api/stream").Uri;
         }
 
         internal static void RequireConfigured()

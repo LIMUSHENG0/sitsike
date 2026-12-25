@@ -28,8 +28,8 @@ class Lifecycle(unittest.IsolatedAsyncioTestCase):
   async def auth(k):return await (await self.h.post('/authenticate',json={'auth':k})).json()
   r=await self.c.post(API+'/admin/login',json=dict(username=self.owner,password=self.pw));ad=await r.json()
   headers={'Cookie':COOKIE+'='+r.cookies[COOKIE].value,'X-CSRF-Token':ad['csrf']}
-  await post('/register',dict(username=self.owner.upper(),password=token()),code=409)
-  u=dict(username='Check1',password=token());a=await post('/register',u);self.assertEqual(a['account']['status'],'pending')
+  await post('/register',dict(username=self.owner.upper(),password=token(),terms=TERMS),code=409)
+  u=dict(username='Check1',password=token(),terms=TERMS);a=await post('/register',u);self.assertEqual(a['account']['status'],'pending')
   await post('/register',u,code=409)
   h={'Authorization':'Bearer '+a['token']}
   await post('/connect',{},h,403)

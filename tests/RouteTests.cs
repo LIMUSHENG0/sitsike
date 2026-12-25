@@ -32,7 +32,7 @@ namespace PcLink
 
         static void Check(bool condition,string detail)
         {
-            if (!condition) throw new InvalidOperationException(detail);
+            if (!condition) { Console.WriteLine("FAIL "+detail); throw new InvalidOperationException(detail); }
             checks++;
         }
         static void Reject(Preferences p)
@@ -144,10 +144,13 @@ namespace PcLink
                 var ports=new[]{Listener(),Listener(),Listener()};
                 int http=Port(ports[0]),socks=Port(ports[1]),probe=Port(ports[2]);
                 foreach(var l in ports) l.Stop();
-                var cfg=Json.Deserialize<Dictionary<string,object>>(Json.Serialize(Routes.Config(Mock,p,http,socks,probe)));
+                var cfg=Json.Deserialize<Dictionary<string,object>>(Json.Serialize(Routes.Config(Mock,p,http,socks,probe,0,true)));
                 // Replace only outbounds, forwarding both routes to distinct loopback listeners.
                 cfg["outbounds"]=new object[]{Redirect("proxy",r),Redirect("direct",d)};
                 x=Start(Json.Serialize(cfg),false);
+                var seen=new System.Collections.Concurrent.ConcurrentBag<string>();
+                x.OutputDataReceived+=delegate(object sender,DataReceivedEventArgs a){ if(a.Data!=null)seen.Add(a.Data); };
+                x.BeginOutputReadLine();
                 Check(SpinWait.SpinUntil(delegate {
                     using(var t=new TcpClient())
                     {
@@ -158,6 +161,9 @@ namespace PcLink
                 if (direct!=null) Expect(http,direct,d);
                 Expect(http,proxy,r);
                 Expect(probe,direct??proxy,r);
+                if (proxy=="www.baidu.com" && p.Mode=="global")
+                    Check(SpinWait.SpinUntil(()=>seen.Any(line=>line.Contains("accepted //www.baidu.com:443 [http -> proxy]")),2000),
+                          "target telemetry proxy marker: "+String.Join(" | ",seen.Take(5)));
                 if (p.Mode=="smart" && direct=="www.baidu.com")
                 {
                     ExpectSocks(socks,direct,d);
@@ -172,7 +178,8 @@ namespace PcLink
                 d.Stop();r.Stop();
             }
         }
-        public static void Main()
+        public static int Main(){try{RunChecks();return 0;}catch(Exception e){Console.WriteLine(e.GetType().Name+" "+e.Message);return 1;}}
+        static void RunChecks()
         {
             var p=new Preferences();
             Check(p.Access=="system" && p.Mode=="smart" && p.DefaultProxy && p.BypassLan && p.LocalPort==0,"defaults");
@@ -218,7 +225,11 @@ namespace PcLink
             p.Access="tun";
             RouteCase(p,"www.baidu.com","www.example.invalid");
             RouteCase(p,"223.5.5.5","1.1.1.1");
-            RouteCase(global,"192.168.6.30","www.baidu.com");
+            foreach(string access in new[]{"system","tun","local"}){
+                global.Access=access;
+                RouteCase(global,"192.168.6.30","www.baidu.com");
+                RouteCase(global,null,"223.5.5.5");
+            }
             RouteCase(custom,"www.abc.invalid","remote.example.org");
             RouteCase(custom,"172.20.0.3","1.1.1.1");
             global.BypassLan=false;
